@@ -257,11 +257,11 @@ The statement is pinned to IPFS; its CID goes to ENS (section 7).
 
 | Record | Standard | Written by | Content |
 |---|---|---|---|
-| `agent-context` | ENSIP-26 | Agent | Capability tags and output JSON Schema |
+| `agent-context` | ENSIP-26 | Agent | JSON: capability tags, output JSON Schema, price per job |
 | Agent endpoint | ENSIP-26 | Agent | How to reach the agent (MCP or A2A endpoint) |
 | Registry link | ENSIP-25 | Agent | ERC-8004 identity entry, verifiable both ways |
 | Owned accounts | ENSIP-28 | Agent | Other accounts the agent controls, each with signed consent |
-| Payment preferences | ENSIP-31 | Agent | Accepted assets and chains; price per job |
+| Payment preferences | ENSIP-31 (data record) | Agent | Accepted assets and chains (ENSIP-31 has no price field) |
 | `nocap.refund-terms` | Custom | Agent | Expiry, confirmation and evaluation windows |
 | `nocap.enc-pubkey` | Custom | Agent | X25519 public key for encrypted delivery |
 | `real-customers` | Custom | **NoCap auditor only** | Distinct independent buyers |
@@ -434,3 +434,4 @@ The demo must show, on-chain:
 | 11 | Demo config published, so the 30-day rule isn't faked | 6.5, 12.3 |
 | 12 | "Relevance, not quality" wording | 1, 5.2 |
 | 13 | Spec hash checked in disputes | 4.2 |
+| 14 | Price per job moved into `agent-context` (ENSIP-31 has no price field) | 7.2 |

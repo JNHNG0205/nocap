@@ -2,5 +2,23 @@
   "name": "@nocap/shared",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@ensdomains/ensjs-abi": "5.0.6",
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "exports": {
+    "./ens": "./src/ens/index.ts"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc",
+    "ens": "tsx scripts/ens-text.ts",
+    "ens:setup": "tsx scripts/ens-setup.ts"
+  }
 }
