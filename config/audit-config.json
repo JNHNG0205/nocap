@@ -1,0 +1,11 @@
+{
+  "maxHops": 3,
+  "loopTolerance": 0.2,
+  "loopWindowHours": 24,
+  "minAgeDays": 30,
+  "buyerCap": 0.1,
+  "capMinBuyers": 10,
+  "feedbackWeights": { "linked": 0, "unknown": 0.1, "independent": 1.0 },
+  "slashMultiple": 5,
+  "challengerShare": 0.2
+}

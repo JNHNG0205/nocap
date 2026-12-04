@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+  - services/*
+  - apps/*
+
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
