@@ -2,5 +2,25 @@
   "name": "@nocap/shared",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "exports": {
+    "./delivery": "./src/delivery/index.ts",
+    "./test-vectors/delivery-v1.json": "./test-vectors/delivery-v1.json"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc",
+    "gen:vectors": "tsx scripts/gen-delivery-vectors.ts"
+  }
 }
