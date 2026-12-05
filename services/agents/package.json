@@ -18,6 +18,7 @@
     "test:stub": "cd stub-escrow && forge test",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc",
-    "deploy:anvil": "tsx scripts/deploy-anvil.ts"
+    "deploy:anvil": "tsx scripts/deploy-anvil.ts",
+    "seed": "tsx scripts/seed.ts"
   }
 }

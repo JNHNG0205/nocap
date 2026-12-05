@@ -1,2 +1,4 @@
 # Seller state: delivered jobs and dispute reveals (ephemeral keys). Never commit.
 .state/
+# Anvil runs are throwaway; Sepolia/Tachi run files are committed (public addresses only).
+runs/anvil-*

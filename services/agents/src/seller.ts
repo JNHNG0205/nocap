@@ -38,7 +38,9 @@ export function createSeller(cfg: SellerConfig) {
   const log = cfg.log ?? ((m: string) => console.log(`[${cfg.name}] ${m}`))
   const me = cfg.ctx.wallet.account.address.toLowerCase()
 
-  const load = (): SellerState => (existsSync(cfg.stateFile) ? JSON.parse(readFileSync(cfg.stateFile, 'utf8')) : {})
+  // Held in memory and written through on every change: concurrent requests must not overwrite each other.
+  const state: SellerState = existsSync(cfg.stateFile) ? JSON.parse(readFileSync(cfg.stateFile, 'utf8')) : {}
+  const load = () => state
   const save = (s: SellerState) => {
     mkdirSync(dirname(cfg.stateFile), { recursive: true })
     writeFileSync(cfg.stateFile, JSON.stringify(s, null, 2))
