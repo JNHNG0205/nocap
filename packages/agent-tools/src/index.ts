@@ -57,6 +57,8 @@ type ReadCtx = Pick<ToolContext, 'client' | 'addresses'>
 
 const FUNDED = toEventSelector(getAbiItem({ abi: escrowAbi, name: 'JobFunded' }))
 const SUBMITTED = toEventSelector(getAbiItem({ abi: escrowAbi, name: 'JobSubmitted' }))
+/** eth_getLogs window. Many providers cap the block range; Tachi's cap is 2,000 too. Halved when refused. */
+export const LOG_WINDOW = 2000n
 
 /**
  * A job's state from the escrow's jobs(id) getter, plus buyerEncKey and deliveryCid, which the escrow
@@ -65,27 +67,44 @@ const SUBMITTED = toEventSelector(getAbiItem({ abi: escrowAbi, name: 'JobSubmitt
  */
 export async function readJob(ctx: ReadCtx, jobId: bigint): Promise<Job> {
   const blockNumber = await ctx.client.getBlockNumber({ cacheTime: 0 }) // viem caches it otherwise
-  const [t, raw] = await Promise.all([
-    ctx.client.readContract({ address: ctx.addresses.escrow, abi: escrowAbi, functionName: 'jobs', args: [jobId], blockNumber }),
-    ctx.client.request({
-      method: 'eth_getLogs',
-      params: [{
-        address: ctx.addresses.escrow,
-        fromBlock: numberToHex(ctx.addresses.deployBlock ?? 0),
-        toBlock: numberToHex(blockNumber),
-        topics: [[FUNDED, SUBMITTED], pad(numberToHex(jobId), { size: 32 })],
-      }],
-    }),
-  ])
+  const t = await ctx.client.readContract({ address: ctx.addresses.escrow, abi: escrowAbi, functionName: 'jobs', args: [jobId], blockNumber })
   const [buyer, seller, evaluator, amount, specHash, ciphertextHash, expiry, confirmDeadline, evalDeadline, finalDeadline, state] = t
   const job: Job = {
     buyer, seller, evaluator, amount, specHash, ciphertextHash, expiry, confirmDeadline, evalDeadline, finalDeadline,
     state: state as JobState, buyerEncKey: '0x', deliveryCid: '',
   }
-  for (const log of parseEventLogs({ abi: escrowAbi, logs: raw as unknown as Log[] })) {
-    if (log.eventName === 'JobFunded') job.buyerEncKey = log.args.buyerEncKey
-    if (log.eventName === 'JobSubmitted') job.deliveryCid = log.args.deliveryCid
+  // Storage says which events exist: every funded job has JobFunded; submit sets confirmDeadline.
+  let needFunded = job.state !== JobState.None
+  let needSubmitted = job.confirmDeadline !== 0n
+  // Scan back from the pinned block in windows; agents mostly read recent jobs, so this is usually one call.
+  const from = BigInt(ctx.addresses.deployBlock ?? 0)
+  let hi = blockNumber
+  let size = LOG_WINDOW
+  while ((needFunded || needSubmitted) && hi >= from) {
+    const lo = hi - size + 1n > from ? hi - size + 1n : from
+    let raw: unknown
+    try {
+      raw = await ctx.client.request({
+        method: 'eth_getLogs',
+        params: [{
+          address: ctx.addresses.escrow,
+          fromBlock: numberToHex(lo),
+          toBlock: numberToHex(hi),
+          topics: [[FUNDED, SUBMITTED], pad(numberToHex(jobId), { size: 32 })],
+        }],
+      })
+    } catch (e) {
+      if (size === 1n) throw e
+      size /= 2n
+      continue
+    }
+    for (const log of parseEventLogs({ abi: escrowAbi, logs: raw as Log[] })) {
+      if (log.eventName === 'JobFunded') (job.buyerEncKey = log.args.buyerEncKey), (needFunded = false)
+      if (log.eventName === 'JobSubmitted') (job.deliveryCid = log.args.deliveryCid), (needSubmitted = false)
+    }
+    hi = lo - 1n
   }
+  if (needFunded || needSubmitted) throw new Error(`job ${jobId}: events not found after block ${from} (wrong deployBlock?)`)
   return job
 }
 

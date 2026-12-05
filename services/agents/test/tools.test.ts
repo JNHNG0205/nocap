@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { claimRefund, confirmDelivery, deliver, hireAgent, readJob } from '@nocap/agent-tools'
 import { generateEncryptionKeyPair } from '@nocap/shared/delivery'
+import type { Hex } from 'viem'
 import { JobState } from '@nocap/shared/escrow'
 import { setup, usd } from './setup.js'
 
@@ -77,4 +78,37 @@ test('deliver refuses a job that is not yours; confirm refuses a tampered blob',
   blob[60] ^= 1
   const ipfs = { add: env.ipfs.add, get: async () => blob }
   await assert.rejects(confirmDelivery({ ...env.ctx(buyer), ipfs }, { jobId, buyerSk: keys.secretKey }), /does not match ciphertextHash/)
+})
+
+test('readJob finds old events behind a provider that refuses ranges over 500 blocks', async () => {
+  const buyer = env.anvil.account(1)
+  const seller = env.anvil.account(2)
+  const keys = generateEncryptionKeyPair()
+  await env.mint(buyer, usd(1))
+  const { jobId } = await hireAgent(env.ctx(buyer), { seller: seller.address, request: 'old', agentContext, amount: usd(1), buyerEncPk: keys.publicKey })
+  const d = await deliver(env.ctx(seller), { jobId, content: 'x' })
+  await env.anvil.testClient.mine({ blocks: 5000 })
+
+  const ranges: bigint[] = []
+  const real = env.client
+  const capped = {
+    ...real,
+    request: (async (args: { method: string; params: [{ fromBlock: Hex; toBlock: Hex }] }) => {
+      if (args.method === 'eth_getLogs') {
+        const span = BigInt(args.params[0].toBlock) - BigInt(args.params[0].fromBlock) + 1n
+        ranges.push(span)
+        if (span > 500n) throw new Error('block range too large')
+      }
+      return real.request(args as never)
+    }) as typeof real.request,
+  } as typeof real
+  const job = await readJob({ client: capped, addresses: env.addresses }, jobId)
+  assert.equal(job.buyerEncKey, keys.publicKey)
+  assert.equal(job.deliveryCid, d.cid)
+  assert.deepEqual(ranges.slice(0, 3), [2000n, 1000n, 500n]) // halved until accepted
+  assert.ok(ranges.slice(2).every((r) => r <= 500n), `windows: ${ranges}`)
+
+  // A deployBlock after the job's events is a configuration error, not a silent empty key.
+  const head = await env.client.getBlockNumber()
+  await assert.rejects(readJob({ client: real, addresses: { ...env.addresses, deployBlock: Number(head) } }, jobId), /events not found after block/)
 })

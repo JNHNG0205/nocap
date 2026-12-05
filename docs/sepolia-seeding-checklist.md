@@ -60,8 +60,8 @@ which reserves about **306M gas** worth at the gas price of the moment.
 - [ ] Addresses come from `contracts/deployments/11155111.json` (Escrow `0x303C…07cC`, MockUSDC
       `0x408A…eeC`, `startBlock` 12275646). Nothing to copy: `@nocap/shared/addresses` reads it.
       A redeploy only needs that file updated.
-- [ ] `RPC_URL` whose `eth_getLogs` accepts the range from `startBlock` to latest in one call (agents read
-      `JobFunded` / `JobSubmitted` that way). Some free tiers cap the block range; test before seeding.
+- [ ] `RPC_URL` for Sepolia. Agents read `JobFunded` / `JobSubmitted` in 2,000-block windows, halved when the
+      provider refuses, so a block-range cap is fine; only rate limits matter (the watchers poll every 12 s).
 - [ ] Escrow windows: A's 600 s confirm window is fixed. `scenarios/deadlines.json` gives buyers 300 s to
       confirm and sellers 300 s to request evaluation; seeding checks this against `confirmWindow()`.
 
