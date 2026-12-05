@@ -29,7 +29,7 @@ import {
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from 'viem/accounts'
 import { foundry, sepolia } from 'viem/chains'
 import { fetchDelivery, fsIpfs, pinataIpfs, postJobRequest, readJob, type ToolContext } from '@nocap/agent-tools'
-import { loadAddresses, type Addresses, type Chain } from '@nocap/shared/addresses'
+import { CHAIN_IDS, loadAddresses, type Addresses, type Chain } from '@nocap/shared/addresses'
 import { computeSpecHash, generateEncryptionKeyPair, type DisputeReveal } from '@nocap/shared/delivery'
 import { escrowAbi, JobState } from '@nocap/shared/escrow'
 import { produceHeadlines, newsAgentContext } from '../src/newsbot.js'
@@ -43,6 +43,7 @@ const ENV_FILE = new URL('../.env', import.meta.url)
 if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE)
 
 const CHAIN = (process.env.CHAIN ?? 'anvil') as Chain
+if (!(CHAIN in CHAIN_IDS)) fail(`CHAIN must be anvil or sepolia, not ${CHAIN}`) // Tachi: A's contracts/tachi demo covers TRD 12.2
 const isAnvil = CHAIN === 'anvil'
 const RPC_URL = process.env.RPC_URL ?? (isAnvil ? 'http://127.0.0.1:8545' : fail('RPC_URL is required off Anvil'))
 // On Anvil, stable wallets come from Anvil's public mnemonic at index 100+ (not pre-funded),
@@ -79,17 +80,7 @@ const instances = (id: string): string[] => {
 
 async function chainSetup(): Promise<{ chain: ViemChain; addresses: Addresses }> {
   if (isAnvil) return { chain: foundry, addresses: { chainId: 31337, escrow: '0x0000000000000000000000000000000000000000', usdc: '0x0000000000000000000000000000000000000000' } }
-  const addresses = loadAddresses(CHAIN)
-  const chain =
-    CHAIN === 'sepolia'
-      ? sepolia
-      : defineChain({
-          id: addresses.chainId,
-          name: 'Tachi Signet',
-          nativeCurrency: { name: 'Native', symbol: 'NATIVE', decimals: 18 }, // TODO(D): confirm with TRD 16.3 check
-          rpcUrls: { default: { http: [RPC_URL] } },
-        })
-  return { chain, addresses }
+  return { chain: sepolia, addresses: loadAddresses(CHAIN_IDS[CHAIN]) }
 }
 
 // ---------- main ----------
@@ -127,7 +118,6 @@ if (isAnvil) {
   addresses = { chainId: chain.id, ...deployed }
   // Addresses go to the run file only; config/addresses.anvil.json belongs to deploy:anvil.
 } else {
-  // TODO(D): pinning service for Sepolia/Tachi (decision pending), and C's evaluator intake.
   // TODO(C): the evaluator's intake for dispute reveals (scenarios 6, 7, 8 settle through it).
   fail(`${CHAIN}: not wired yet. Needs C's evaluator intake (EVALUATOR_URL).`)
 }

@@ -1,23 +1,24 @@
-// Reads config/addresses.<chain>.json (format in docs/handoff-D.md). Node only: uses fs.
-import { readFileSync } from 'node:fs'
+// Reads A's contracts/deployments/<chainId>.json (written by contracts/script/Deploy.s.sol; format in
+// contracts/deployments/README.md). Fails loudly, naming the file and field. Node only: uses fs.
+import { existsSync, readFileSync } from 'node:fs'
 import { isAddress, type Address } from 'viem'
 
-export type Chain = 'anvil' | 'sepolia' | 'tachi-signet'
-/** deployBlock is optional: A may add it at deploy time; event reads start there (else block 0). */
+export const CHAIN_IDS = { anvil: 31337, sepolia: 11155111 } as const
+export type Chain = keyof typeof CHAIN_IDS
+/** deployBlock: event reads start there (A's startBlock); 0 if the file has none. */
 export type Addresses = { chainId: number; escrow: Address; usdc: Address; deployBlock?: number }
 
-const CONFIG_DIR = new URL('../../../../config/', import.meta.url)
+const DEPLOYMENTS_DIR = new URL('../../../../contracts/deployments/', import.meta.url)
 
-export function loadAddresses(chain: Chain, configDir: URL = CONFIG_DIR): Addresses {
-  const file = `config/addresses.${chain}.json`
-  const raw = JSON.parse(readFileSync(new URL(`addresses.${chain}.json`, configDir), 'utf8'))
-  for (const field of ['chainId', 'escrow', 'usdc'] as const) {
-    if (raw[field] == null) throw new Error(`${file}: "${field}" is null; it is set when the contracts are deployed`)
+export function loadAddresses(chainId: number, dir: URL = DEPLOYMENTS_DIR): Addresses {
+  const file = `contracts/deployments/${chainId}.json`
+  const url = new URL(`${chainId}.json`, dir)
+  if (!existsSync(url)) throw new Error(`${file} not found: deploy with contracts/script/Deploy.s.sol (contracts/deployments/README.md)`)
+  const raw = JSON.parse(readFileSync(url, 'utf8'))
+  if (raw.chainId !== chainId) throw new Error(`${file}: "chainId" is ${raw.chainId}, expected ${chainId}`)
+  for (const field of ['Escrow', 'MockUSDC'] as const) {
+    if (!isAddress(raw[field] ?? '')) throw new Error(`${file}: "${field}" is not an address: ${raw[field]}`)
   }
-  if (!Number.isInteger(raw.chainId)) throw new Error(`${file}: "chainId" must be an integer`)
-  for (const field of ['escrow', 'usdc'] as const) {
-    if (!isAddress(raw[field])) throw new Error(`${file}: "${field}" is not an address: ${raw[field]}`)
-  }
-  if (raw.deployBlock != null && !Number.isInteger(raw.deployBlock)) throw new Error(`${file}: "deployBlock" must be an integer`)
-  return { chainId: raw.chainId, escrow: raw.escrow, usdc: raw.usdc, ...(raw.deployBlock != null ? { deployBlock: raw.deployBlock } : {}) }
+  if (raw.startBlock != null && !Number.isInteger(raw.startBlock)) throw new Error(`${file}: "startBlock" must be an integer`)
+  return { chainId, escrow: raw.Escrow, usdc: raw.MockUSDC, ...(raw.startBlock != null ? { deployBlock: raw.startBlock } : {}) }
 }

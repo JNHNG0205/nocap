@@ -32,31 +32,25 @@ test('src/escrow/abi.ts is up to date with contracts/out (pnpm --filter @nocap/s
   assert.equal(committed, escrowAbiSource())
 })
 
-function configDir(files: Record<string, unknown>): URL {
-  const dir = mkdtempSync(join(tmpdir(), 'nocap-addr-'))
+function deploymentsDir(files: Record<string, unknown>): URL {
+  const dir = mkdtempSync(join(tmpdir(), 'nocap-dep-'))
   for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), JSON.stringify(body))
   return pathToFileURL(dir + '/')
 }
 
-test('loadAddresses returns the three fields', () => {
+test('loadAddresses reads A\'s Sepolia deployment file', () => {
+  assert.deepEqual(loadAddresses(11155111), {
+    chainId: 11155111,
+    escrow: '0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC',
+    usdc: '0x408Aabc54d67f6909fa6043eD8Ef503a09b8aeeC',
+    deployBlock: 12275646,
+  })
+})
+
+test('loadAddresses fails loudly, naming the file and field', () => {
   const escrow = '0x1111111111111111111111111111111111111111'
-  const usdc = '0x2222222222222222222222222222222222222222'
-  const dir = configDir({ 'addresses.anvil.json': { chainId: 31337, escrow, usdc, extra: 'kept by A' } })
-  assert.deepEqual(loadAddresses('anvil', dir), { chainId: 31337, escrow, usdc })
-  const withBlock = configDir({ 'addresses.sepolia.json': { chainId: 11155111, escrow, usdc, deployBlock: 7 } })
-  assert.deepEqual(loadAddresses('sepolia', withBlock), { chainId: 11155111, escrow, usdc, deployBlock: 7 })
-})
-
-test('loadAddresses names the file and the null field', () => {
-  const dir = configDir({ 'addresses.sepolia.json': { chainId: 11155111, escrow: null, usdc: null } })
-  assert.throws(() => loadAddresses('sepolia', dir), /config\/addresses\.sepolia\.json: "escrow" is null/)
-  const dir2 = configDir({ 'addresses.tachi-signet.json': { chainId: null, escrow: null, usdc: null } })
-  assert.throws(() => loadAddresses('tachi-signet', dir2), /config\/addresses\.tachi-signet\.json: "chainId" is null/)
-  const dir3 = configDir({ 'addresses.anvil.json': { chainId: 31337, escrow: '0x1111111111111111111111111111111111111111', usdc: 'nope' } })
-  assert.throws(() => loadAddresses('anvil', dir3), /"usdc" is not an address/)
-})
-
-test('the committed Sepolia and Tachi placeholders are rejected until A deploys', () => {
-  assert.throws(() => loadAddresses('sepolia'), /addresses\.sepolia\.json: "escrow" is null/)
-  assert.throws(() => loadAddresses('tachi-signet'), /addresses\.tachi-signet\.json: "chainId" is null/)
+  assert.throws(() => loadAddresses(31337, deploymentsDir({})), /contracts\/deployments\/31337\.json not found/)
+  assert.throws(() => loadAddresses(31337, deploymentsDir({ '31337.json': { chainId: 1, Escrow: escrow, MockUSDC: escrow } })), /"chainId" is 1, expected 31337/)
+  assert.throws(() => loadAddresses(31337, deploymentsDir({ '31337.json': { chainId: 31337, Escrow: escrow } })), /31337\.json: "MockUSDC" is not an address/)
+  assert.deepEqual(loadAddresses(31337, deploymentsDir({ '31337.json': { chainId: 31337, Escrow: escrow, MockUSDC: escrow } })), { chainId: 31337, escrow, usdc: escrow })
 })

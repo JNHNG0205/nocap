@@ -1,24 +1,23 @@
 {
   "about": "Per-chain demo timing for agents and seeding. Contract windows (confirm/evaluation/final) are set by the escrow: on Anvil by D's stub (stubWindows below), on Sepolia/Tachi by A's deployment; the values here assume what was asked of A in docs/handoff-D.md.",
   "anvil": {
-    "stubWindows": { "confirm": 300, "evaluation": 300, "final": 300 },
+    "stubWindows": {
+      "confirm": 300,
+      "evaluation": 300,
+      "final": 300
+    },
     "expirySeconds": 600,
     "evaluateWhenSecondsLeft": 270,
     "pollMs": 2000,
     "settleTimeoutSeconds": 1200
   },
   "sepolia": {
-    "assumesContractWindows": { "confirm": 600, "evaluation": 600, "final": 600 },
+    "assumesContractWindows": {
+      "confirm": 600,
+      "evaluation": 600,
+      "final": 600
+    },
     "blockSeconds": 12,
-    "expirySeconds": 3600,
-    "evaluateWhenSecondsLeft": 420,
-    "pollMs": 12000,
-    "settleTimeoutSeconds": 3600
-  },
-  "tachi-signet": {
-    "assumesContractWindows": { "confirm": 600, "evaluation": 600, "final": 600 },
-    "blockSeconds": null,
-    "note": "Block time not yet checked (TRD 16.3); Sepolia values used until then.",
     "expirySeconds": 3600,
     "evaluateWhenSecondsLeft": 420,
     "pollMs": 12000,
