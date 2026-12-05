@@ -126,7 +126,7 @@ All events carry enough data for the auditor to rebuild every job without readin
 ### 4.1 Delivery
 1. The buyer publishes an X25519 public key in `fund()` and in its ENS record `nocap.enc-pubkey`.
 2. The seller encrypts the deliverable to that key using ECIES (X25519 + XChaCha20-Poly1305) with a **seller-generated ephemeral key and nonce**.
-3. The seller uploads the ciphertext to IPFS and calls `submit(jobId, cid, keccak256(ciphertext))`.
+3. The seller uploads the ciphertext file to IPFS and calls `submit(jobId, cid, keccak256(file bytes))`; the file format, bound to chainId, escrow and jobId, is fixed in `packages/shared/ENCRYPTION.md`.
 
 The `submit` call is the delivery. A seller that never submits can't be paid.
 
