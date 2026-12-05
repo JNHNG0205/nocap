@@ -31,8 +31,8 @@ describe('store (§8.7)', () => {
   test('escrow lookup is case-insensitive', () => {
     const s = openStore(':memory:')
     const { job } = makeJob()
-    s.upsertJob({ ...job, escrow: '0x00000000000000000000000000000000000E5C40' })
-    expect(s.getJob({ ...job, escrow: '0x00000000000000000000000000000000000e5c40' })).not.toBeNull()
+    s.upsertJob({ ...job, escrow: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed' })
+    expect(s.getJob({ ...job, escrow: '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed' })).not.toBeNull()
   })
   test('putReveal then getReveal round-trips a non-ASCII deliverable', () => {
     const s = openStore(':memory:')

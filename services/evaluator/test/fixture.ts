@@ -20,7 +20,7 @@ export const BUYER_PRIV = ('0x' + '33'.repeat(32)) as Hex
 
 /** A job in UnderEvaluation whose on-chain hashes match a seller-encrypted `deliverable`. */
 export function makeJob(deliverable = DELIVERABLE, over: Partial<JobView> = {}): { job: JobView; reveal: Reveal } {
-  const base = { chainId: 11155111n, escrow: '0x00000000000000000000000000000000000e5c40' as Hex, jobId: 7n }
+  const base = { chainId: 11155111n, escrow: '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed' as Hex /* EIP-55 vector, lowercased */, jobId: 7n }
   const buyerPub = x25519.getPublicKey(hexToBytes(BUYER_PRIV))
   const blob = encryptDelivery({
     plaintext: deliverable,

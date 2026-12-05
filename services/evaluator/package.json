@@ -6,6 +6,7 @@
   "dependencies": {
     "@nocap/shared": "workspace:*",
     "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "viem": "^2.58.8"
   },
   "scripts": {

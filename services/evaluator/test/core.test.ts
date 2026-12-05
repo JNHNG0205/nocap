@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import type { Hex } from 'viem'
+import { getAddress, type Hex } from 'viem'
 import { encodeReason } from '@nocap/shared'
 import { checkReveal } from '../src/core/integrity.js'
 import { checkFormat } from '../src/core/format.js'
@@ -100,6 +100,22 @@ describe('checkFormat (§3.3, §3.4)', () => {
     expect(checkFormat(ctx(s), '[1]')).toEqual({ ok: true })
     expect(checkFormat(ctx(s), '["a"]').ok).toBe(false)
   })
+  test('format "email" compiles (ajv-formats): valid accepted, invalid rejected', () => {
+    const s = { type: 'object', properties: { to: { type: 'string', format: 'email' } }, required: ['to'] }
+    expect(checkFormat(ctx(s), '{"to":"a@example.com"}')).toEqual({ ok: true })
+    const r = checkFormat(ctx(s), '{"to":"not-an-email"}')
+    expect(r).toEqual({ ok: false, errors: [{ instancePath: '/to', keyword: 'format', message: 'must match format "email"' }] })
+  })
+  test('format "date-time" compiles and validates', () => {
+    const s = { type: 'string', format: 'date-time' }
+    expect(checkFormat(ctx(s), '"2026-12-05T10:00:00Z"')).toEqual({ ok: true })
+    expect(checkFormat(ctx(s), '"yesterday"').ok).toBe(false)
+  })
+  test('vendor keyword x-foo is tolerated (strict: false)', () => {
+    const s = { type: 'object', 'x-foo': { any: 1 }, properties: { a: { type: 'number', 'x-unit': 'C' } } }
+    expect(checkFormat(ctx(s), '{"a":1}')).toEqual({ ok: true })
+    expect(checkFormat(ctx(s), '{"a":"x"}').ok).toBe(false)
+  })
   test('uncompilable outputSchema → fail, no throw', () => {
     const r = checkFormat(ctx({ type: 'nope' }), '{}')
     expect(r.ok).toBe(false)
@@ -144,7 +160,7 @@ describe('evaluate (§8.4)', () => {
       reason: {
         version: 'nocap-reason-v1',
         chainId: '11155111',
-        escrow: job.escrow,
+        escrow: getAddress(job.escrow),
         jobId: '7',
         evaluator: EVALUATOR,
         code: CODE_REF,
@@ -177,6 +193,19 @@ describe('evaluate (§8.4)', () => {
     })
     await expect(evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, judge)).rejects.toBe(err)
   })
+  test('unexpected judge verdict is recorded as unsure → RELEVANCE_UNSURE', async () => {
+    const { job, reveal } = makeJob()
+    const judge = vi.fn<Judge>(async () => ({ ...judgeResult('pass'), verdict: 'maybe' as JudgeResult['verdict'] }))
+    const d = await evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, judge)
+    expect([d.outcome, d.reason.rejectCode, d.reason.checks.relevance?.verdict]).toEqual(['reject', 'RELEVANCE_UNSURE', 'unsure'])
+  })
+  test('reason escrow is checksummed even for a lowercase job escrow', async () => {
+    const { job, reveal } = makeJob()
+    expect(job.escrow).toBe(job.escrow.toLowerCase())
+    const d = await evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, spyJudge('pass'))
+    expect(d.reason.escrow).toBe('0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed')
+    expect(d.reason.escrow).toBe(getAddress(job.escrow))
+  })
   test('invalid reveal → throws (never a verdict from a junk reveal)', async () => {
     const { job, reveal } = makeJob()
     const judge = spyJudge('pass')
@@ -202,7 +231,7 @@ describe('evaluate (§8.4)', () => {
 describe('rejectDecision', () => {
   test("'NO_VALID_REVEAL' has integrity, format and relevance all null", () => {
     const { job } = makeJob()
-    const d = rejectDecision('NO_VALID_REVEAL', { job, evaluator: EVALUATOR, codeRef: CODE_REF })
+    const d = rejectDecision('NO_VALID_REVEAL', { job, evaluator: EVALUATOR, codeRef: CODE_REF, availability: 'pending' })
     expect(d.outcome).toBe('reject')
     expect(d.reason.rejectCode).toBe('NO_VALID_REVEAL')
     expect(d.reason.code).toBe(CODE_REF)
@@ -211,9 +240,18 @@ describe('rejectDecision', () => {
     expect(d.reason.checks.relevance).toBeNull()
     expect(() => encodeReason(d.reason)).not.toThrow()
   })
+  test.each([
+    ['pending', false],
+    ['ok', true],
+    ['bad', false],
+  ] as const)("'NO_VALID_REVEAL' with availability %s → availability.ok %s", (availability, ok) => {
+    const { job } = makeJob()
+    const d = rejectDecision('NO_VALID_REVEAL', { job, evaluator: EVALUATOR, codeRef: CODE_REF, availability })
+    expect(d.reason.checks.availability).toEqual({ ok, cid: job.deliveryCid, ciphertextHash: job.ciphertextHash })
+  })
   test("'UNAVAILABLE' marks availability not ok", () => {
     const { job } = makeJob()
-    const d = rejectDecision('UNAVAILABLE', { job, evaluator: EVALUATOR, codeRef: CODE_REF })
+    const d = rejectDecision('UNAVAILABLE', { job, evaluator: EVALUATOR, codeRef: CODE_REF, availability: 'bad' })
     expect(d.reason.checks.availability).toEqual({ ok: false, cid: job.deliveryCid, ciphertextHash: job.ciphertextHash })
   })
 })

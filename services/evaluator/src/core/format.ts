@@ -1,4 +1,8 @@
 import { Ajv2020 } from 'ajv/dist/2020.js'
+import ajvFormats from 'ajv-formats'
+
+// CJS package under NodeNext: the plugin is the `.default` of module.exports.
+const addFormats = ajvFormats.default
 import { parseAgentContext } from '@nocap/shared'
 import type { FormatCheck, FormatError } from '../types.js'
 
@@ -13,7 +17,10 @@ export function checkFormat(agentContextRaw: string, deliverable: string): Forma
   try {
     const { outputSchema } = parseAgentContext(agentContextRaw)
     // A fresh instance per call: schemas with the same $id from different sellers must not collide.
-    validate = new Ajv2020({ allErrors: true, logger: false }).compile(outputSchema)
+    // strict: false tolerates vendor keywords (x-*); ajv-formats knows email, date-time, uri, ... (ruling R9).
+    const ajv = new Ajv2020({ strict: false, allErrors: true, logger: false })
+    addFormats(ajv)
+    validate = ajv.compile(outputSchema)
   } catch {
     return fail('agentContext', 'agent-context outputSchema is invalid or does not compile')
   }
