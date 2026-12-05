@@ -64,7 +64,7 @@ async function runTick(deps: TickDeps, chain: ChainCtx): Promise<void> {
   const { store, ipfs, judge, keys, codeRef, log } = deps
   const { client, escrow, marginSec } = chain
   try {
-    const n = await pollChain(client, store, escrow, chain.startBlock)
+    const n = await pollChain(client, store, escrow, chain.startBlock, log)
     if (n) log(`${client.name}: ${n} job(s) updated`)
   } catch (e) {
     log(`${client.name}: poll failed (${errMsg(e)}); acting on stored jobs`) // deadlines don't wait for the RPC

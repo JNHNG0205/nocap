@@ -105,9 +105,17 @@ export async function checkKeysApproved(
 /**
  * Scans EvaluationRequested from the stored cursor (or `startBlock` on first run) to the latest block, in
  * ranges of at most LOG_CHUNK blocks. Each new job is read with readJob and upserted; the cursor is saved
- * after every range, so a restart resumes where it stopped. Returns the number of jobs upserted.
+ * after every range, so a restart resumes where it stopped. A job that can't be read (e.g. its JobFunded or
+ * JobSubmitted log isn't found) is logged with its jobId and skipped, so one bad job can't stall the cursor.
+ * Returns the number of jobs upserted.
  */
-export async function pollChain(chain: ChainClient, store: Store, escrow: Hex, startBlock = 0n): Promise<number> {
+export async function pollChain(
+  chain: ChainClient,
+  store: Store,
+  escrow: Hex,
+  startBlock = 0n,
+  log: (msg: string) => void = console.error,
+): Promise<number> {
   const latest = await chain.latestBlock()
   const cursor = store.getCursor(chain.chainId)
   const seen = new Set<string>()
@@ -124,7 +132,14 @@ export async function pollChain(chain: ChainClient, store: Store, escrow: Hex, s
       jobs.set(ev.args.jobId, l.blockNumber)
     }
     for (const [jobId, blockNumber] of jobs) {
-      store.upsertJob(await readJob(chain, escrow, jobId, blockNumber, startBlock))
+      let job: JobView
+      try {
+        job = await readJob(chain, escrow, jobId, blockNumber, startBlock)
+      } catch (e) {
+        log(`${chain.name}: job ${jobId} skipped, cannot read it (${e instanceof Error ? e.message : String(e)})`)
+        continue
+      }
+      store.upsertJob(job)
       n++
     }
     store.setCursor(chain.chainId, to)

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { encodeEventTopics, pad, toHex, type Hex } from 'viem'
 import { JobState, escrowAbi } from '@nocap/shared'
-import { checkKeysApproved, findJobLog, readJob, readJobState } from '../src/watcher.js'
+import { checkKeysApproved, findJobLog, pollChain, readJob, readJobState } from '../src/watcher.js'
+import { openStore } from '../src/store.js'
 import { makeJob } from './fixture.js'
 import { FakeChain } from './helpers/fake-chain.js'
 
@@ -56,6 +57,28 @@ describe('watcher reads role A Escrow (jobs() + logs)', () => {
     chain.submit(job, 1n, ('0x' + 'ee'.repeat(32)) as Hex)
     chain.requestEvaluation(job)
     await expect(readJob(chain, ESCROW, job.jobId, chain.block, 0n)).rejects.toThrow(/ciphertextHash/)
+  })
+})
+
+describe('pollChain: one unreadable job does not block the chain', () => {
+  test('a bad job is logged and skipped; a good job in the same range is stored; the cursor advances', async () => {
+    const chain = new FakeChain({ chainId: 11155111n, escrow: ESCROW })
+    const { job } = makeJob()
+    const bad = { ...job, jobId: 1n }
+    const good = { ...job, jobId: 2n }
+    chain.fund(bad)
+    chain.submit(bad, 1n, ('0x' + 'ee'.repeat(32)) as Hex) // log ciphertextHash != stored → readJob throws
+    chain.requestEvaluation(bad)
+    chain.requestEvaluation(good)
+    const store = openStore(':memory:')
+    const logs: string[] = []
+    expect(await pollChain(chain, store, ESCROW, 0n, (m) => logs.push(m))).toBe(1)
+    const key = (id: bigint) => ({ chainId: chain.chainId, escrow: ESCROW.toLowerCase() as Hex, jobId: id })
+    expect(store.getJob(key(2n))).not.toBeNull()
+    expect(store.getJob(key(1n))).toBeNull()
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toMatch(/job 1 .*skipped.*ciphertextHash/)
+    expect(store.getCursor(chain.chainId)).toBe(chain.block)
   })
 })
 
