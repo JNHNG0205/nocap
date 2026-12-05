@@ -12,13 +12,20 @@ contract Feedback is Governed {
         uint64 overriddenAt;
     }
 
+    /// jobIds are unique only within one Escrow, so each Feedback is bound to the Escrow whose jobs it records.
+    address public immutable escrow;
+
     mapping(uint256 => Override) public overrides;
 
     event FeedbackOverridden(uint256 indexed jobId, uint8 outcome);
 
     error BadOutcome(uint8 outcome);
+    error ZeroEscrow();
 
-    constructor(address governance_) Governed(governance_) {}
+    constructor(address governance_, address escrow_) Governed(governance_) {
+        if (escrow_ == address(0)) revert ZeroEscrow();
+        escrow = escrow_;
+    }
 
     function overrideOutcome(uint256 jobId, uint8 outcome) external onlyGovernance {
         if (outcome != 1 && outcome != 2) revert BadOutcome(outcome);

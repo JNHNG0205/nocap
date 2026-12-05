@@ -301,6 +301,7 @@ describe.skipIf(!reachable)('full plan in one configure run: SeedList, Feedback,
   let plan: PermissionPlan
   let targets: { sellerStake: Address; evaluatorRegistry: Address; seedList: Address; feedback: Address }
   const approvedEvaluator = dev(9)
+  let escrow: Address
   const registryAbi = () => artifact('EvaluatorRegistry').abi
 
   const warp = async (sec: number) => {
@@ -345,11 +346,13 @@ describe.skipIf(!reachable)('full plan in one configure run: SeedList, Feedback,
     const token = await deploy('MockUSDC')
     // Role A's registry starts under an interim deployer, then hands over once (EvaluatorRegistry.handOverGovernance).
     const registry = await deploy('EvaluatorRegistry', [deployer.address, [approvedEvaluator.address]])
+    // Role A's real Escrow: Feedback is bound to the Escrow whose jobIds it records.
+    escrow = await deploy('Escrow', [token, registry, BigInt(DAY), BigInt(DAY), BigInt(DAY)])
     targets = {
       sellerStake: await deploy('SellerStake', [token, account, 1_000_000n, BigInt(3 * DAY), BigInt(DAY), 5, 2000]),
       evaluatorRegistry: registry,
       seedList: await deploy('SeedList', [account]),
-      feedback: await deploy('Feedback', [account]),
+      feedback: await deploy('Feedback', [account, escrow]),
     }
     expect((await registryHandover(c, registry, account)).done).toBe(false)
     const w = c.wallet(deployer.key)
@@ -403,6 +406,7 @@ describe.skipIf(!reachable)('full plan in one configure run: SeedList, Feedback,
     const [outcome, overriddenAt] = await read(targets.feedback, feedbackAbi, 'overrides', [7n])
     expect(outcome).toBe(2)
     expect(overriddenAt).toBeGreaterThan(0n)
+    expect((await read(targets.feedback, feedbackAbi, 'escrow')).toLowerCase()).toBe(escrow.toLowerCase())
   })
 
   it('EVALUATOR time-locked EvaluatorRegistry.remove executes after 1 day', async () => {

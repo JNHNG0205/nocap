@@ -12,15 +12,26 @@ contract FeedbackTest is Test {
     address gov = makeAddr("gov");
     address next = makeAddr("next");
     address alice = makeAddr("alice");
+    address escrow = makeAddr("escrow");
     Feedback f;
 
     function setUp() public {
-        f = new Feedback(gov);
+        f = new Feedback(gov, escrow);
     }
 
     function test_constructorRejectsZeroGovernance() public {
         vm.expectRevert(Governed.ZeroGovernance.selector);
-        new Feedback(address(0));
+        new Feedback(address(0), escrow);
+    }
+
+    /// jobIds are only unique per Escrow: each Feedback is bound to one (controller ruling).
+    function test_boundToOneEscrow() public view {
+        assertEq(f.escrow(), escrow);
+    }
+
+    function test_constructorRejectsZeroEscrow() public {
+        vm.expectRevert(Feedback.ZeroEscrow.selector);
+        new Feedback(gov, address(0));
     }
 
     function test_unsetJobHasNoOverride() public view {
