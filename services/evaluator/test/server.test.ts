@@ -63,13 +63,40 @@ describe('POST /reveal (§8.6)', () => {
     }
     expect((await post(body({ ...reveal, ephPriv: '0x12' }))).status).toBe(422) // bad hex is a discarded reveal
   })
-  test('413 over 256 KiB body and over 64 KiB agentContext', async () => {
+  test('400 over 256 KiB body and over 64 KiB agentContext', async () => {
     await start()
     store.upsertJob(job)
-    expect((await post(null, JSON.stringify({ ...body(), deliverable: 'a'.repeat(256 * 1024) }))).status).toBe(413)
+    expect((await post(null, JSON.stringify({ ...body(), deliverable: 'a'.repeat(256 * 1024) }))).status).toBe(400)
     const r = await post(body({ ...reveal, agentContext: 'a'.repeat(64 * 1024 + 1) }))
-    expect(r.status).toBe(413)
+    expect(r.status).toBe(400)
     expect(store.getReveal(job)).toBeNull()
+  })
+  test('streamed overflow gets 400 and the socket closes before the upload finishes', async () => {
+    await start()
+    const port = (srv.address() as AddressInfo).port
+    const { connect } = await import('node:net')
+    const out = await new Promise<{ head: string; closed: boolean; sent: number }>((resolve) => {
+      const sock = connect(port, '127.0.0.1')
+      let head = ''
+      let sent = 0
+      let iv: ReturnType<typeof setInterval> | undefined
+      const chunk = Buffer.alloc(64 * 1024, 97)
+      sock.on('data', (d) => ((head += d.toString()), clearInterval(iv)))
+      sock.on('close', () => resolve({ head, closed: true, sent }))
+      sock.on('error', () => {})
+      sock.write('POST /reveal HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n')
+      iv = setInterval(() => {
+        if (sock.destroyed) return clearInterval(iv)
+        sent++
+        sock.write(chunk.length.toString(16) + '\r\n')
+        sock.write(chunk)
+        sock.write('\r\n')
+        if (sent > 200) { clearInterval(iv); sock.destroy() } // never finishes legitimately
+      }, 1)
+    })
+    if (out.head) expect(out.head).toContain('400') // the server's close can RST before a streaming client reads it; the Content-Length path above asserts the 400 deterministically
+    expect(out.closed).toBe(true)
+    expect(out.sent).toBeLessThan(100)
   })
   test('non-ASCII deliverable round-trips', async () => {
     await start()
@@ -94,6 +121,15 @@ describe('POST /reveal (§8.6)', () => {
     const r = await post(null, '{')
     expect([r.status, await r.json()]).toEqual([429, { status: 'rate-limited' }])
   })
+  test('limiter map is bounded', () => {
+    let t = 0
+    const lim = createRateLimiter({ now: () => t, maxIps: 50 })
+    for (let i = 0; i < 500; i++) lim('ip' + i)
+    expect(lim.size()).toBeLessThanOrEqual(50)
+    t = 120_000
+    for (let i = 0; i < 1000; i++) lim('x')
+    expect(lim.size()).toBeLessThanOrEqual(2)
+  })
   test('X-Forwarded-For ignored unless trustProxy', async () => {
     const seen: string[] = []
     await start((ip) => (seen.push(ip), true))
@@ -103,6 +139,9 @@ describe('POST /reveal (§8.6)', () => {
     await start((ip) => (seen.push(ip), true), true)
     await fetch(`${base}/health`, { headers: { 'x-forwarded-for': '9.9.9.9' } })
     expect(seen[1]).toBe('9.9.9.9')
+    await fetch(`${base}/health`, { headers: { 'x-forwarded-for': '1.1.1.1, 2.2.2.2, 9.9.9.9' } })
+    await fetch(`${base}/health`, { headers: { 'x-forwarded-for': '3.3.3.3, 9.9.9.9' } })
+    expect(seen.slice(2)).toEqual(['9.9.9.9', '9.9.9.9'])
   })
   test('GET /health', async () => {
     await start()

@@ -4,7 +4,7 @@ import type { Store } from './store.js'
 import { checkReveal } from './core/integrity.js'
 import { UNDER_EVALUATION } from './types.js'
 
-/** §8.6: whole body ≤ 256 KiB. agentContext ≤ 64 KiB on top (a seller-controlled schema is compiled by ajv later). */
+/** §8.6: whole body ≤ 256 KiB. agentContext ≤ 64 KiB on top (a seller-controlled schema is compiled by ajv later). Both oversize cases are 400 per §8.6. */
 export const MAX_BODY = 256 * 1024
 export const MAX_AGENT_CONTEXT = 64 * 1024
 
@@ -23,40 +23,42 @@ const send = (res: http.ServerResponse, code: number, obj: object) => {
 }
 const uintStr = (v: unknown): bigint | null => (typeof v === 'string' && /^\d{1,78}$/.test(v) ? BigInt(v) : null)
 
-/** Reads the body, or null if it exceeds MAX_BODY (the rest is drained and dropped). */
+/** Reads the body; resolves null as soon as it exceeds MAX_BODY (caller closes the connection, no draining). */
 function readBody(req: http.IncomingMessage): Promise<Buffer | null> {
   return new Promise((resolve) => {
     const parts: Buffer[] = []
     let n = 0
-    let over = false
     req.on('data', (c: Buffer) => {
       n += c.length
       if (n > MAX_BODY) {
-        over = true
         parts.length = 0
-      } else if (!over) parts.push(c)
+        resolve(null)
+      } else parts.push(c)
     })
-    req.on('end', () => resolve(over ? null : Buffer.concat(parts)))
+    req.on('end', () => resolve(Buffer.concat(parts)))
     req.on('error', () => resolve(null))
   })
+}
+
+/** Oversize: 400 with Connection: close, then drop the socket once the response is flushed. */
+const reject = (req: http.IncomingMessage, res: http.ServerResponse) => {
+  res.writeHead(400, { 'content-type': 'application/json', connection: 'close' })
+  res.end(JSON.stringify({ status: 'bad-request' }), () => setTimeout(() => req.socket.destroy(), 50).unref()) // grace so the client can read the 400 (an immediate close with unread input sends RST)
 }
 
 export function createServer(deps: ServerDeps): http.Server {
   const { store, chains, limiter, health, trustProxy } = deps
   return http.createServer(async (req, res) => {
     try {
-      const ip = (trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim()) || req.socket.remoteAddress || ''
+      const ip = (trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim()) || req.socket.remoteAddress || ''
       if (limiter && !limiter(ip)) return send(res, 429, { status: 'rate-limited' })
 
       if (req.method === 'GET' && req.url === '/health') return send(res, 200, health())
       if (req.method !== 'POST' || req.url !== '/reveal') return send(res, 404, { status: 'not-found' })
 
-      if (Number(req.headers['content-length'] ?? 0) > MAX_BODY) {
-        req.resume()
-        return send(res, 413, { status: 'too-large' })
-      }
+      if (Number(req.headers['content-length'] ?? 0) > MAX_BODY) return reject(req, res)
       const buf = await readBody(req)
-      if (!buf) return send(res, 413, { status: 'too-large' })
+      if (!buf) return reject(req, res)
 
       let b: Record<string, unknown>
       try {
@@ -73,7 +75,7 @@ export function createServer(deps: ServerDeps): http.Server {
       const escrow = b.escrow.toLowerCase() as Hex
       if (!chains.some((c) => c.chainId === chainId && c.escrow.toLowerCase() === escrow)) return send(res, 400, { status: 'bad-request' })
       if (typeof b.agentContext === 'string' && Buffer.byteLength(b.agentContext) > MAX_AGENT_CONTEXT)
-        return send(res, 413, { status: 'too-large' })
+        return send(res, 400, { status: 'bad-request' })
 
       const key = { chainId, escrow, jobId }
       const job = store.getJob(key)
