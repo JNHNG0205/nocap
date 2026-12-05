@@ -51,7 +51,7 @@ const RPC_URL = process.env.RPC_URL ?? (isAnvil ? 'http://127.0.0.1:8545' : fail
 const ANVIL_MNEMONIC = 'test test test test test test test test test test test junk'
 const MNEMONIC = process.env.DEMO_MNEMONIC ?? (isAnvil ? ANVIL_MNEMONIC : fail('DEMO_MNEMONIC is required off Anvil'))
 const HD_OFFSET = process.env.DEMO_MNEMONIC ? 0 : 100
-type Timing = { expirySeconds: number; evaluateWhenSecondsLeft: number; pollMs: number; settleTimeoutSeconds: number }
+type Timing = { blockSeconds?: number; expirySeconds: number; evaluateWhenSecondsLeft: number; pollMs: number; settleTimeoutSeconds: number }
 const timing = (JSON.parse(readFileSync(new URL('../scenarios/deadlines.json', import.meta.url), 'utf8')) as Record<string, Timing>)[CHAIN] ?? fail(`no timing for ${CHAIN} in scenarios/deadlines.json`)
 const OUTAGE_URL = 'http://127.0.0.1:1/v1/forecast' // induced, labelled outage for scenario 8 (nothing listens on port 1)
 
@@ -120,6 +120,15 @@ if (isAnvil) {
   // TODO(C): the evaluator's intake for dispute reveals (scenarios 6, 7, 8 settle through it).
   fail(`${CHAIN}: not wired yet. Needs C's evaluator intake (EVALUATOR_URL).`)
 }
+
+// TRD 3.3: a seller must call requestEvaluation by confirmDeadline, and A's confirm window is fixed at
+// deploy (600 s on Sepolia). Buyers get (window - margin) to confirm; sellers' watchers get the margin
+// to notice (one poll) and land the transaction (a few blocks).
+const confirmWindow = Number(await client.readContract({ address: addresses.escrow, abi: escrowAbi, functionName: 'confirmWindow' }))
+const margin = timing.evaluateWhenSecondsLeft
+if (margin >= confirmWindow) fail(`deadlines.json: evaluateWhenSecondsLeft ${margin} must be below the escrow's confirmWindow ${confirmWindow}`)
+if (margin < timing.pollMs / 1000 + 5 * (timing.blockSeconds ?? 1)) fail(`deadlines.json: evaluateWhenSecondsLeft ${margin} leaves under one poll plus 5 blocks`)
+console.log(`confirm window ${confirmWindow}s: buyers have ${confirmWindow - margin}s to confirm, then sellers request evaluation with ${margin}s left`)
 
 const runDir = new URL(`../.state/${CHAIN}-${addresses.escrow}/`, import.meta.url)
 mkdirSync(runDir, { recursive: true })

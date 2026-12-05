@@ -9,7 +9,7 @@
   "sepolia": {
     "blockSeconds": 12,
     "expirySeconds": 3600,
-    "evaluateWhenSecondsLeft": 420,
+    "evaluateWhenSecondsLeft": 300,
     "pollMs": 12000,
     "settleTimeoutSeconds": 3600
   }

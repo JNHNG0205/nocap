@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fetchDelivery, hireAgent, readJob } from '@nocap/agent-tools'
 import { computeSpecHash, generateEncryptionKeyPair, reencryptForVerification, type DisputeReveal } from '@nocap/shared/delivery'
-import { JobState } from '@nocap/shared/escrow'
+import { escrowAbi, JobState } from '@nocap/shared/escrow'
 import { createSeller } from '../src/seller.js'
 import { produceForecast, weatherAgentContext } from '../src/weatherbot.js'
 import { setup, usd } from './setup.js'
@@ -34,7 +34,7 @@ after(() => {
   for (const s of servers) s.close()
 })
 
-async function startWeatherBot(api: string, reveals: DisputeReveal[]) {
+async function startWeatherBot(api: string, reveals: DisputeReveal[], evaluateWhenSecondsLeft = 120) {
   const bot = createSeller({
     name: 'WeatherBot',
     ctx: env.ctx(env.anvil.account(2)),
@@ -42,7 +42,7 @@ async function startWeatherBot(api: string, reveals: DisputeReveal[]) {
     price: usd(1),
     produce: (req) => produceForecast(req, api),
     stateFile: join(mkdtempSync(join(tmpdir(), 'nocap-wb-')), 'weatherbot.json'),
-    evaluateWhenSecondsLeft: 120,
+    evaluateWhenSecondsLeft,
     sendReveal: async (r) => void reveals.push(r),
     log: () => {},
   })
@@ -117,4 +117,29 @@ test('data source down (scenario 8): WeatherBot still delivers, as an error obje
   assert.equal(out.error, 'data source unavailable')
   assert.equal(out.source, undefined)
   await assert.rejects(produceForecast('{"latitude":999,"longitude":0,"days":1}', apiUrl), /request must be/)
+})
+
+test('Sepolia timing (A\'s 600 s confirm window, 12 s blocks): buyers get their share, the watcher requests evaluation in time', async () => {
+  const sepolia = JSON.parse(readFileSync(new URL('../scenarios/deadlines.json', import.meta.url), 'utf8')).sepolia
+  assert.equal(await env.client.readContract({ address: env.addresses.escrow, abi: escrowAbi, functionName: 'confirmWindow' }), 600n)
+  const reveals: DisputeReveal[] = []
+  const { bot, endpoint } = await startWeatherBot(apiUrl, reveals, sepolia.evaluateWhenSecondsLeft)
+  const buyer = env.anvil.account(5)
+  await env.mint(buyer, usd(1))
+  const { jobId } = await hireAgent(env.ctx(buyer), {
+    seller: env.anvil.account(2).address, request, agentContext: weatherAgentContext, amount: usd(1), buyerEncPk: generateEncryptionKeyPair().publicKey, endpoint,
+  })
+  const { confirmDeadline } = await readJob(env.ctx(buyer), jobId)
+  const submittedAt = confirmDeadline - 600n
+  let requestedAt = 0n
+  while (!requestedAt) {
+    await env.anvil.warp(sepolia.blockSeconds)
+    await bot.watchOnce()
+    const job = await readJob(env.ctx(buyer), jobId)
+    const now = (await env.client.getBlock()).timestamp
+    if (job.state === JobState.UnderEvaluation) requestedAt = now
+    else assert.ok(now < confirmDeadline, 'deadline reached without a request')
+  }
+  assert.ok(requestedAt - submittedAt >= BigInt(600 - sepolia.evaluateWhenSecondsLeft), 'buyer had its share of the window')
+  assert.ok(confirmDeadline - requestedAt >= BigInt(sepolia.evaluateWhenSecondsLeft - 2 * sepolia.blockSeconds), 'requested well before confirmDeadline')
 })
