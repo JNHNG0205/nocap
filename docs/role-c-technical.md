@@ -50,7 +50,7 @@
 | Test runner | `vitest` in every TS package, `"test": "vitest run"` |
 | TS config | root `tsconfig.base.json`: `target ES2023`, `module NodeNext`, `moduleResolution NodeNext`, `strict true`, `noEmit true` |
 | Internal imports | `@nocap/shared` is `workspace:*`, with `"exports": { ".": "./src/index.ts" }`. No build step |
-| Foundry | forge 1.7.1, `solc = "0.8.30"`, `evm_version = "cancun"` (Tachi can't run Prague) |
+| Foundry | forge 1.7.1, ~~`solc = "0.8.30"`, `evm_version = "cancun"`~~ superseded by role A's foundry.toml: 0.8.24, shanghai, via_ir |
 | Solidity deps | `forge-std` only. No OpenZeppelin |
 
 Libraries (pin the latest at install time):
@@ -190,6 +190,8 @@ event EvaluationRequested(uint256 indexed jobId, uint64 evalDeadline, uint64 fin
 ---
 
 ## §6 Contracts
+
+Toolchain: superseded by role A's foundry.toml: 0.8.24, shanghai, via_ir (pragmas are `^0.8.24`).
 
 ### §6.1 `Governed` (`contracts/src/governance/Governed.sol`)
 ```solidity

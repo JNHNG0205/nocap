@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.30;
+pragma solidity ^0.8.24;
 
 /// @notice Test-only 6-decimal token with burn. The real token is MockUSDC.
 contract MockBurnableToken {

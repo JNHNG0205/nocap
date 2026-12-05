@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.30;
+pragma solidity ^0.8.24;
 
 import {Governed} from "./governance/Governed.sol";
 import {IBurnableERC20} from "./interfaces/IBurnableERC20.sol";

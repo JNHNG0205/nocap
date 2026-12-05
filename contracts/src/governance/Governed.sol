@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.30;
+pragma solidity ^0.8.24;
 
 /// @notice Base for contracts whose sensitive actions run only through the governed account (TRD 3, spec §6.1).
 abstract contract Governed {
