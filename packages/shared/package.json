@@ -23,6 +23,7 @@
   "scripts": {
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc",
-    "gen:vectors": "tsx scripts/gen-delivery-vectors.ts"
+    "gen:vectors": "tsx scripts/gen-delivery-vectors.ts",
+    "gen:abi": "tsx scripts/gen-escrow-abi.ts"
   }
 }

@@ -3,7 +3,7 @@
 // deliverable must be JSON with the top-level keys the seller's outputSchema requires.
 // No LLM, no full JSON Schema validation, no IPFS reason. Never used on Sepolia or Tachi.
 import { keccak256, stringToHex, type Hex } from 'viem'
-import { readBuyerEncKey, readJob, type ToolContext } from '@nocap/agent-tools'
+import { readJob, type ToolContext } from '@nocap/agent-tools'
 import { computeSpecHash, reencryptForVerification, type DisputeReveal } from '@nocap/shared/delivery'
 import { escrowAbi, JobState } from '@nocap/shared/escrow'
 
@@ -15,7 +15,7 @@ export function createStandinEvaluator(ctx: ToolContext, log: (m: string) => voi
     let pass = true
     let why = 'integrity and required output keys ok'
     if (computeSpecHash(reveal.request, reveal.agentContext) !== job.specHash) [pass, why] = [false, 'specHash mismatch']
-    else if (reencryptForVerification(reveal, await readBuyerEncKey(ctx, job), ref).ciphertextHash !== job.ciphertextHash) [pass, why] = [false, 'ciphertextHash mismatch']
+    else if (reencryptForVerification(reveal, job.buyerEncKey, ref).ciphertextHash !== job.ciphertextHash) [pass, why] = [false, 'ciphertextHash mismatch']
     else {
       const required: string[] = JSON.parse(reveal.agentContext).outputSchema?.required ?? []
       let out: Record<string, unknown> | null = null

@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fetchDelivery, hireAgent, readBuyerEncKey, readJob } from '@nocap/agent-tools'
+import { fetchDelivery, hireAgent, readJob } from '@nocap/agent-tools'
 import { computeSpecHash, generateEncryptionKeyPair, reencryptForVerification, type DisputeReveal } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
 import { createSeller } from '../src/seller.js'
@@ -83,7 +83,7 @@ test('buyer never confirms: the watcher requests evaluation before confirmDeadli
   // The evaluator's TRD 4.2 checks pass on the reveal.
   const ref = { chainId: env.addresses.chainId, escrow: env.addresses.escrow, jobId }
   assert.equal(computeSpecHash(reveals[0].request, reveals[0].agentContext), job.specHash)
-  assert.equal(reencryptForVerification(reveals[0], await readBuyerEncKey(env.ctx(buyer), job), ref).ciphertextHash, job.ciphertextHash)
+  assert.equal(reencryptForVerification(reveals[0], job.buyerEncKey, ref).ciphertextHash, job.ciphertextHash)
 })
 
 test('seller refuses a request that does not match specHash, and leaves the job Funded', async () => {

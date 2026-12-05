@@ -8,14 +8,13 @@ import {
 import { escrowAbi, JobState } from '@nocap/shared/escrow'
 import type { Addresses } from '@nocap/shared/addresses'
 import {
-  decodeFunctionData,
   erc20Abi,
+  getAbiItem,
   keccak256,
   numberToHex,
   pad,
   parseEventLogs,
-  zeroAddress,
-  zeroHash,
+  toEventSelector,
   type Log,
   type Account,
   type Address,
@@ -42,75 +41,52 @@ export type Job = {
   evaluator: Address
   amount: bigint
   specHash: Hex
-  deliveryCid: string
   ciphertextHash: Hex
   expiry: bigint
   confirmDeadline: bigint
   evalDeadline: bigint
   finalDeadline: bigint
   state: JobState
-  /** Transaction that funded the job; buyerEncKey is read from its calldata. */
-  fundTx: Hex
+  /** The buyer's X25519 key, from JobFunded (not stored by the escrow). */
+  buyerEncKey: Hex
+  /** From JobSubmitted (not stored by the escrow); '' before submission. */
+  deliveryCid: string
 }
 
 type ReadCtx = Pick<ToolContext, 'client' | 'addresses'>
 
-/**
- * Rebuilds a job from its TRD 3.4 events (one eth_getLogs filtered on the indexed jobId).
- * Doesn't use a getJob view: that's a pending request to A (docs/handoff-D.md).
- */
-export async function readJob(ctx: ReadCtx, jobId: bigint): Promise<Job> {
-  const raw = await ctx.client.request({
-    method: 'eth_getLogs',
-    params: [{
-      address: ctx.addresses.escrow,
-      fromBlock: numberToHex(ctx.addresses.deployBlock ?? 0),
-      toBlock: 'latest',
-      topics: [null, pad(numberToHex(jobId), { size: 32 })],
-    }],
-  })
-  const job: Job = {
-    buyer: zeroAddress, seller: zeroAddress, evaluator: zeroAddress, amount: 0n, specHash: zeroHash,
-    deliveryCid: '', ciphertextHash: zeroHash, expiry: 0n, confirmDeadline: 0n, evalDeadline: 0n, finalDeadline: 0n,
-    state: JobState.None, fundTx: zeroHash,
-  }
-  for (const log of parseEventLogs({ abi: escrowAbi, logs: raw as unknown as Log[] })) {
-    switch (log.eventName) {
-      case 'JobFunded':
-        Object.assign(job, { buyer: log.args.buyer, seller: log.args.seller, evaluator: log.args.evaluator, amount: log.args.amount,
-          expiry: log.args.expiry, specHash: log.args.specHash, state: JobState.Funded, fundTx: log.transactionHash })
-        break
-      case 'JobSubmitted':
-        Object.assign(job, { deliveryCid: log.args.deliveryCid, ciphertextHash: log.args.ciphertextHash,
-          confirmDeadline: log.args.confirmDeadline, state: JobState.Submitted })
-        break
-      case 'EvaluationRequested':
-        Object.assign(job, { evalDeadline: log.args.evalDeadline, finalDeadline: log.args.finalDeadline, state: JobState.UnderEvaluation })
-        break
-      case 'JobCompleted':
-        job.state = JobState.Completed
-        break
-      case 'JobRejected':
-        job.state = JobState.Rejected
-        break
-      case 'JobRefunded':
-        job.state = JobState.Refunded
-        break
-    }
-  }
-  return job
-}
+const FUNDED = toEventSelector(getAbiItem({ abi: escrowAbi, name: 'JobFunded' }))
+const SUBMITTED = toEventSelector(getAbiItem({ abi: escrowAbi, name: 'JobSubmitted' }))
 
 /**
- * The buyer's X25519 key from the fund() calldata (JobFunded doesn't carry it, TRD 3.4).
- * Only works when the buyer called fund() directly, not through a contract.
+ * A job's state from the escrow's jobs(id) getter, plus buyerEncKey and deliveryCid, which the escrow
+ * keeps only in the JobFunded and JobSubmitted events (TRD 3.3, 3.4; A's handoff). Both reads are
+ * pinned to one block so they agree. Job ids start at 1; an unknown id reads as state None.
  */
-export async function readBuyerEncKey(ctx: ReadCtx, job: Job): Promise<Hex> {
-  const tx = await ctx.client.getTransaction({ hash: job.fundTx })
-  if (tx.to?.toLowerCase() !== ctx.addresses.escrow.toLowerCase()) throw new Error('buyerEncKey unavailable: fund() was not called directly on the escrow')
-  const { functionName, args } = decodeFunctionData({ abi: escrowAbi, data: tx.input })
-  if (functionName !== 'fund') throw new Error('buyerEncKey unavailable: funding tx is not fund()')
-  return args[4]
+export async function readJob(ctx: ReadCtx, jobId: bigint): Promise<Job> {
+  const blockNumber = await ctx.client.getBlockNumber()
+  const [t, raw] = await Promise.all([
+    ctx.client.readContract({ address: ctx.addresses.escrow, abi: escrowAbi, functionName: 'jobs', args: [jobId], blockNumber }),
+    ctx.client.request({
+      method: 'eth_getLogs',
+      params: [{
+        address: ctx.addresses.escrow,
+        fromBlock: numberToHex(ctx.addresses.deployBlock ?? 0),
+        toBlock: numberToHex(blockNumber),
+        topics: [[FUNDED, SUBMITTED], pad(numberToHex(jobId), { size: 32 })],
+      }],
+    }),
+  ])
+  const [buyer, seller, evaluator, amount, specHash, ciphertextHash, expiry, confirmDeadline, evalDeadline, finalDeadline, state] = t
+  const job: Job = {
+    buyer, seller, evaluator, amount, specHash, ciphertextHash, expiry, confirmDeadline, evalDeadline, finalDeadline,
+    state: state as JobState, buyerEncKey: '0x', deliveryCid: '',
+  }
+  for (const log of parseEventLogs({ abi: escrowAbi, logs: raw as unknown as Log[] })) {
+    if (log.eventName === 'JobFunded') job.buyerEncKey = log.args.buyerEncKey
+    if (log.eventName === 'JobSubmitted') job.deliveryCid = log.args.deliveryCid
+  }
+  return job
 }
 
 function jobRef(ctx: ToolContext, jobId: bigint): JobRef {
@@ -196,7 +172,7 @@ export async function deliver(ctx: ToolContext, input: { jobId: bigint; content:
   const job = await readJob(ctx, input.jobId)
   if (job.state !== JobState.Funded) throw new Error(`job ${input.jobId} is not Funded (state ${JobState[job.state]})`)
   if (job.seller.toLowerCase() !== ctx.wallet.account.address.toLowerCase()) throw new Error(`job ${input.jobId}: not the seller`)
-  const enc = encryptDelivery(input.content, await readBuyerEncKey(ctx, job), jobRef(ctx, input.jobId))
+  const enc = encryptDelivery(input.content, job.buyerEncKey, jobRef(ctx, input.jobId))
   const cid = await ctx.ipfs.add(enc.blob)
   const receipt = await send(ctx, 'submit', [input.jobId, cid, enc.ciphertextHash])
   return { cid, ciphertextHash: enc.ciphertextHash, ephSk: enc.ephSk, nonce: enc.nonce, txHash: receipt.transactionHash }

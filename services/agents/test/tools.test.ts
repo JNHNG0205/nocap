@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { claimRefund, confirmDelivery, deliver, hireAgent, readBuyerEncKey, readJob } from '@nocap/agent-tools'
+import { claimRefund, confirmDelivery, deliver, hireAgent, readJob } from '@nocap/agent-tools'
 import { generateEncryptionKeyPair } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
 import { toFunctionSelector } from 'viem'
@@ -27,7 +27,7 @@ test('hire → deliver → confirm: seller paid, buyer reads the deliverable', a
   let job = await readJob(env.ctx(buyer), hire.jobId)
   assert.equal(job.state, JobState.Funded)
   assert.equal(job.specHash, hire.specHash)
-  assert.equal(await readBuyerEncKey(env.ctx(seller), job), keys.publicKey) // from fund() calldata, no getJob view
+  assert.equal(job.buyerEncKey, keys.publicKey) // from JobFunded
   assert.equal(await env.balance(buyer), usd(4))
 
   const d = await deliver(env.ctx(seller), { jobId: hire.jobId, content: '{"tMax":17}' })
