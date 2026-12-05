@@ -30,7 +30,8 @@ import { TxFailedError, type ChainClient, type Log, type Receipt } from './types
  *
  * getEvmLogs is NOT in SDK 0.3.0. It wraps the daemon route GET /tachi_evmLogs
  * (from_height, to_height, address, topic0..topic3; at most 2000 heights per request),
- * probed against rpc-signet on 2026-12-05.
+ * probed against rpc-signet on 2026-12-05. The response also carries `scanned_to` and
+ * `truncated`: a truncated page covers only from_height..scanned_to.
  */
 export interface TachiLogRow {
   address: string
@@ -41,6 +42,7 @@ export interface TachiLogRow {
   tx_index: number
   log_index: number
 }
+export interface TachiLogPage { logs: TachiLogRow[]; scanned_to: number; truncated: boolean }
 export interface TachiLogQuery { fromHeight: number; toHeight: number; address?: string; topics?: (string | null)[] }
 
 type Sdk = TachiClient
@@ -51,7 +53,7 @@ export interface TachiSdkLike {
   sendEvmTx: Sdk['sendEvmTx']
   getEvmReceipt: Sdk['getEvmReceipt']
   getNodeInfo: Sdk['getNodeInfo']
-  getEvmLogs(q: TachiLogQuery): Promise<{ logs: TachiLogRow[] }>
+  getEvmLogs(q: TachiLogQuery): Promise<TachiLogPage>
   buildCallTx: typeof buildCallTx
   buildDeployTx: typeof buildDeployTx
   signEVMTx: typeof signEVMTx
@@ -62,6 +64,9 @@ export interface TachiSdkLike {
 const LOG_RANGE = 2000
 const RECEIPT_POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 120_000
+const FETCH_TIMEOUT_MS = 15_000
+/** Tachi log_index restarts per tx; logIndex = tx_index * 2**16 + log_index makes it block-unique. */
+const LOGS_PER_TX = 2 ** 16
 
 function defaultSdk(baseUrl: string): TachiSdkLike {
   const c = new TachiClient({ baseUrl })
@@ -76,9 +81,9 @@ function defaultSdk(baseUrl: string): TachiSdkLike {
       const p = new URLSearchParams({ from_height: String(q.fromHeight), to_height: String(q.toHeight) })
       if (q.address) p.set('address', q.address)
       q.topics?.forEach((t, i) => { if (t) p.set(`topic${i}`, t) })
-      const res = await fetch(`${baseUrl}/tachi_evmLogs?${p}`)
+      const res = await fetch(`${baseUrl}/tachi_evmLogs?${p}`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
       if (!res.ok) throw new Error(`GET /tachi_evmLogs failed: ${res.status} ${await res.text()}`)
-      return (await res.json()) as { logs: TachiLogRow[] }
+      return (await res.json()) as TachiLogPage
     },
     buildCallTx, buildDeployTx, signEVMTx, evmTxHash, evmAddressFromPubKey,
   }
@@ -90,7 +95,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export function createTachiClient(opts: { baseUrl?: string; sdk?: TachiSdkLike; callsPerMinute?: number }): ChainClient {
   const baseUrl = opts.baseUrl ?? 'https://rpc-signet.tachibtc.com'
   const sdk = opts.sdk ?? defaultSdk(baseUrl)
-  // evmCall is rate-limited per IP (~60/min): `call` and gas simulation share this budget.
+  // The node rate-limits per IP (~60/min): `call`, gas simulation and log pages share this budget.
   const take = createTokenBucket(opts.callsPerMinute ?? 50)
   // VTXOs this client has already spent: the address index can lag the receipt.
   const spentByUs = new Set<string>()
@@ -116,7 +121,9 @@ export function createTachiClient(opts: { baseUrl?: string; sdk?: TachiSdkLike; 
       try {
         return await sdk.getEvmReceipt(hash)
       } catch (e) {
-        if (waited >= RECEIPT_TIMEOUT_MS) throw e
+        if (waited >= RECEIPT_TIMEOUT_MS) {
+          throw new Error(`tachi: no receipt for ${hash} after ${RECEIPT_TIMEOUT_MS / 1000}s`, { cause: e })
+        }
         await sleep(RECEIPT_POLL_MS)
       }
     }
@@ -130,21 +137,30 @@ export function createTachiClient(opts: { baseUrl?: string; sdk?: TachiSdkLike; 
     },
     async getLogs(f) {
       const rows: TachiLogRow[] = []
-      for (let from = f.fromBlock; from <= f.toBlock; from += BigInt(LOG_RANGE)) {
-        const to = from + BigInt(LOG_RANGE - 1) < f.toBlock ? from + BigInt(LOG_RANGE - 1) : f.toBlock
-        const r = await sdk.getEvmLogs({ fromHeight: Number(from), toHeight: Number(to), address: f.address, topics: f.topics })
-        rows.push(...r.logs)
+      for (let from = Number(f.fromBlock), end = Number(f.toBlock); from <= end; from += LOG_RANGE) {
+        const to = Math.min(from + LOG_RANGE - 1, end)
+        // A truncated page covers only up to scanned_to: continue from there until `to` is covered.
+        for (let next = from; next <= to;) {
+          await take()
+          const r = await sdk.getEvmLogs({ fromHeight: next, toHeight: to, address: f.address, topics: f.topics })
+          rows.push(...r.logs)
+          if (!r.truncated) break
+          if (!(r.scanned_to >= next)) throw new Error(`tachi: /tachi_evmLogs truncated at ${next} without advancing (scanned_to ${r.scanned_to})`)
+          next = r.scanned_to + 1
+        }
       }
-      // log_index restarts per tx on Tachi, so order by tx_index too.
-      rows.sort((a, b) => a.height - b.height || a.tx_index - b.tx_index || a.log_index - b.log_index)
-      return rows.map((l): Log => ({
-        address: l.address as Hex,
-        topics: l.topics as Hex[],
-        data: l.data as Hex,
-        blockNumber: BigInt(l.height),
-        txHash: hex0x(l.tx_hash),
-        logIndex: l.log_index,
-      }))
+      const logs = rows.map((l): Log => {
+        if (l.log_index >= LOGS_PER_TX) throw new Error(`tachi: log_index ${l.log_index} in ${l.tx_hash} exceeds ${LOGS_PER_TX - 1}`)
+        return {
+          address: l.address as Hex,
+          topics: l.topics as Hex[],
+          data: l.data as Hex,
+          blockNumber: BigInt(l.height),
+          txHash: hex0x(l.tx_hash),
+          logIndex: l.tx_index * LOGS_PER_TX + l.log_index,
+        }
+      })
+      return logs.sort((a, b) => (a.blockNumber < b.blockNumber ? -1 : a.blockNumber > b.blockNumber ? 1 : a.logIndex - b.logIndex))
     },
     async call(to, data) {
       const r = await evmCall({ to, data })
@@ -180,9 +196,11 @@ export function createTachiClient(opts: { baseUrl?: string; sdk?: TachiSdkLike; 
         const unsigned = to ? sdk.buildCallTx({ ...base, to, data }) : sdk.buildDeployTx({ ...base, initCode: data })
         const signed = await sdk.signEVMTx(unsigned, (h) => schnorr.sign(h, k.priv))
         const hash = await sdk.evmTxHash(signed)
-        const sent = (await sdk.sendEvmTx(signed)) as { result?: { code?: number; log?: string } }
-        // A non-zero code means CheckTx rejected it: nothing was applied, so there is no receipt.
-        if (sent.result?.code) throw new Error(`tachi: tx ${hash} rejected: ${sent.result.log ?? ''}`)
+        const sent = (await sdk.sendEvmTx(signed)) as { result?: { code?: number; log?: string }; error?: unknown }
+        // No result, an error, or a non-zero code: CheckTx did not accept it, so there is no receipt.
+        if (!sent.result || sent.error || sent.result.code !== 0) {
+          throw new Error(`tachi: tx ${hash} rejected: ${sent.result?.log ?? JSON.stringify(sent.error ?? sent)}`)
+        }
         spentByUs.add(input.id)
 
         const r = await waitReceipt(hash)

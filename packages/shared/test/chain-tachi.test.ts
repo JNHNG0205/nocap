@@ -32,7 +32,7 @@ function fakeSdk(over: Partial<TachiSdkLike> = {}): TachiSdkLike & { events: str
     sendEvmTx: async () => ({ id: 1, jsonrpc: '2.0', result: { code: 0, log: '' } }),
     getEvmReceipt: async () => ({ status: 1, gas_used: 1, logs: [], height: 7 }) as Receipt,
     getNodeInfo: async () => ({ latest_block_height: 42 }) as Awaited<ReturnType<TachiSdkLike['getNodeInfo']>>,
-    getEvmLogs: async () => ({ logs: [] }),
+    getEvmLogs: async (q) => ({ logs: [], scanned_to: q.toHeight, truncated: false }),
     ...over,
   }
   return sdk
@@ -130,21 +130,30 @@ describe('tachi ChainClient', () => {
     const ps = Array.from({ length: 51 }, () => c.call(TO, '0x').then(() => { done++ }))
     await vi.advanceTimersByTimeAsync(0)
     expect(done).toBe(50)
-    await vi.advanceTimersByTimeAsync(1_300) // one token refills every 1.2 s
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(done).toBe(50)
+    await vi.advanceTimersByTimeAsync(1) // the first call is now 60 s old
     expect(done).toBe(51)
     await Promise.all(ps)
   })
 
-  it('token bucket blocks the 51st take until refill', async () => {
+  it('limiter allows at most perMinute takes in any 60 s window', async () => {
     vi.useFakeTimers()
     const take = createTokenBucket(50)
-    for (let i = 0; i < 50; i++) await take()
-    let ok = false
-    void take().then(() => { ok = true })
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(ok).toBe(false)
-    await vi.advanceTimersByTimeAsync(300)
-    expect(ok).toBe(true)
+    await take() // t = 0
+    await vi.advanceTimersByTimeAsync(30_000)
+    for (let i = 0; i < 49; i++) await take() // t = 30 s
+    let ok51 = false
+    let ok52 = false
+    void take().then(() => { ok51 = true })
+    void take().then(() => { ok52 = true })
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(ok51).toBe(false)
+    await vi.advanceTimersByTimeAsync(1) // t = 60 s: the first take is 60 s old
+    expect(ok51).toBe(true)
+    expect(ok52).toBe(false) // the next slot frees only when the t = 30 s takes are 60 s old
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(ok52).toBe(true)
   })
 
   it('addressOf uses the even-Y x-only lift, which differs from viem for odd-Y keys', () => {
@@ -161,21 +170,94 @@ describe('tachi ChainClient', () => {
     expect(addr).not.toBe(privateKeyToAddress(priv))
   })
 
+  const row = (height: number, tx_index: number, log_index: number) => ({
+    address: TO, topics: ['0x' + '11'.repeat(32)], data: '0x', tx_hash: 'cd'.repeat(32), height, tx_index, log_index,
+  })
+  const page = (q: { toHeight: number }, logs: ReturnType<typeof row>[]) => ({ logs, scanned_to: q.toHeight, truncated: false })
+
   it('normalizes getEvmLogs rows to Log, sorted, chunked by 2000 heights', async () => {
     const queries: { fromHeight: number; toHeight: number }[] = []
-    const row = (height: number, tx_index: number, log_index: number) => ({
-      address: TO, topics: ['0x' + '11'.repeat(32)], data: '0x', tx_hash: 'cd'.repeat(32), height, tx_index, log_index,
-    })
     const sdk = fakeSdk({
       getEvmLogs: async (q) => {
         queries.push({ fromHeight: q.fromHeight, toHeight: q.toHeight })
-        return q.fromHeight === 1 ? { logs: [row(5, 1, 0), row(5, 0, 1), row(3, 0, 0)] } : { logs: [row(2500, 0, 0)] }
+        return page(q, q.fromHeight === 1 ? [row(5, 1, 0), row(5, 0, 1), row(3, 0, 0)] : [row(2500, 0, 0)])
       },
     })
     const logs = await createTachiClient({ baseUrl: 'http://x', sdk }).getLogs({ address: TO, fromBlock: 1n, toBlock: 3000n })
     expect(queries).toEqual([{ fromHeight: 1, toHeight: 2000 }, { fromHeight: 2001, toHeight: 3000 }])
-    expect(logs.map((l) => [l.blockNumber, l.logIndex])).toEqual([[3n, 0], [5n, 1], [5n, 0], [2500n, 0]])
+    // logIndex = tx_index * 2**16 + log_index
+    expect(logs.map((l) => [l.blockNumber, l.logIndex])).toEqual([[3n, 0], [5n, 1], [5n, 65_536], [2500n, 0]])
     expect(logs[0]).toEqual({ address: TO, topics: ['0x' + '11'.repeat(32)], data: '0x', blockNumber: 3n, txHash: '0x' + 'cd'.repeat(32), logIndex: 0 })
+  })
+
+  it('gives two txs in one block, both log_index 0, distinct ordered logIndex', async () => {
+    const sdk = fakeSdk({ getEvmLogs: async (q) => page(q, [row(8, 2, 0), row(8, 0, 0)]) })
+    const logs = await createTachiClient({ baseUrl: 'http://x', sdk }).getLogs({ address: TO, fromBlock: 1n, toBlock: 10n })
+    expect(logs.map((l) => l.logIndex)).toEqual([0, 2 * 65_536])
+  })
+
+  it('throws on log_index >= 2**16', async () => {
+    const sdk = fakeSdk({ getEvmLogs: async (q) => page(q, [row(8, 0, 65_536)]) })
+    await expect(createTachiClient({ baseUrl: 'http://x', sdk }).getLogs({ address: TO, fromBlock: 1n, toBlock: 10n })).rejects.toThrow(/log_index/)
+  })
+
+  it('continues a truncated page from scanned_to + 1', async () => {
+    const queries: [number, number][] = []
+    const sdk = fakeSdk({
+      getEvmLogs: async (q) => {
+        queries.push([q.fromHeight, q.toHeight])
+        return q.fromHeight === 1
+          ? { logs: [row(3, 0, 0)], scanned_to: 400, truncated: true }
+          : page(q, [row(900, 0, 0)])
+      },
+    })
+    const logs = await createTachiClient({ baseUrl: 'http://x', sdk }).getLogs({ address: TO, fromBlock: 1n, toBlock: 1000n })
+    expect(queries).toEqual([[1, 1000], [401, 1000]])
+    expect(logs.map((l) => l.blockNumber)).toEqual([3n, 900n])
+  })
+
+  it('throws when a truncated page does not advance', async () => {
+    const sdk = fakeSdk({ getEvmLogs: async () => ({ logs: [], scanned_to: 0, truncated: true }) })
+    await expect(createTachiClient({ baseUrl: 'http://x', sdk }).getLogs({ address: TO, fromBlock: 1n, toBlock: 1000n })).rejects.toThrow(/without advancing/)
+  })
+
+  it('routes log pages through the throttle', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    const sdk = fakeSdk({ getEvmLogs: async (q) => { calls++; return page(q, []) } })
+    const c = createTachiClient({ baseUrl: 'http://x', sdk, callsPerMinute: 2 })
+    let done = false
+    void c.getLogs({ address: TO, fromBlock: 1n, toBlock: 6000n }).then(() => { done = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toBe(3)
+    expect(done).toBe(true)
+  })
+
+  it('throws at once when sendEvmTx resolves without a result or with an error', async () => {
+    for (const bad of [{ id: 1, jsonrpc: '2.0' }, { id: 1, jsonrpc: '2.0', result: { code: 0 }, error: { message: 'x' } }]) {
+      let polled = false
+      const sdk = fakeSdk({
+        sendEvmTx: async () => bad as never,
+        getEvmReceipt: async () => { polled = true; return { status: 1, gas_used: 1, logs: [], height: 1 } as Receipt },
+      })
+      await expect(createTachiClient({ baseUrl: 'http://x', sdk }).send(TO, '0x', { privateKey: KEY_B })).rejects.toThrow(/rejected/)
+      expect(polled).toBe(false)
+    }
+  })
+
+  it('names the tx hash when no receipt appears within 120 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const sdk = fakeSdk({ getEvmReceipt: async () => { throw new Error('no evm receipt for tx') } })
+    let err: unknown
+    const p = createTachiClient({ baseUrl: 'http://x', sdk }).send(TO, '0x', { privateKey: KEY_B }).catch((e: unknown) => { err = e })
+    for (let i = 0; i < 200 && !err; i++) {
+      await new Promise((r) => setImmediate(r))
+      await vi.advanceTimersByTimeAsync(2_000)
+    }
+    await p
+    expect(String(err)).toMatch(/tachi: no receipt for [0-9a-f]{64} after 120s/)
   })
 
   it('latestBlock is the node height', async () => {
