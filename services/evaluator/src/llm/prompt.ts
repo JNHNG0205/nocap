@@ -20,9 +20,9 @@ export const PROMPT_VERSION: Hex = `0x${createHash('sha256').update(PROMPT_TEMPL
 export const MAX_REQUEST_CHARS = 8_000
 export const MAX_DELIVERABLE_CHARS = 16_000
 
-/** Truncate and stop untrusted text from closing/opening our fences. */
+/** Truncate (visibly) and escape every "<" so untrusted text cannot open or close our fences. */
 const clean = (s: string, max: number) =>
-  s.slice(0, max).replace(/<(\/?)(request|deliverable)>/gi, '<$1_$2>')
+  (s.length > max ? `${s.slice(0, max)}\n[truncated]` : s).replace(/</g, '&lt;')
 
 export const buildUserPrompt = (request: string, deliverable: string): string =>
   USER_TEMPLATE.replace('{{request}}', () => clean(request, MAX_REQUEST_CHARS)).replace('{{deliverable}}', () =>

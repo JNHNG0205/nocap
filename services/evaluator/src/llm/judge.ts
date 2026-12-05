@@ -15,7 +15,14 @@ import { LlmUnavailableError } from '../errors.js'
 import type { Judge, JudgeResult } from '../types.js'
 import { PROMPT_VERSION, SYSTEM_PROMPT, buildUserPrompt } from './prompt.js'
 
-type Client = { messages: { create: (p: any, o?: any) => Promise<{ content: Array<{ type: string; text?: string }> }> } }
+type Client = {
+  messages: {
+    create: (
+      p: Anthropic.MessageCreateParamsNonStreaming,
+      o?: { timeout?: number },
+    ) => Promise<{ content: Array<{ type: string; text?: string }> }>
+  }
+}
 
 const ATTEMPTS = 3
 const TIMEOUT_MS = 30_000
@@ -57,6 +64,7 @@ export function createClaudeJudge(opts: {
     const user = buildUserPrompt(request, deliverable)
     let lastRaw = ''
     let lastErr: unknown
+    let malformed = 0
     for (let i = 0; i < ATTEMPTS; i++) {
       let text: string
       try {
@@ -79,9 +87,10 @@ export function createClaudeJudge(opts: {
       lastRaw = text
       const p = parseStrict(text)
       if (p) return { ...p, raw: text, model, promptVersion: PROMPT_VERSION }
-      lastErr = undefined
+      malformed++
     }
-    if (lastErr !== undefined)
+    // Any attempt that threw (and no valid verdict) is an outage, never a verdict.
+    if (malformed < ATTEMPTS)
       throw new LlmUnavailableError(`judge unavailable: ${(lastErr as Error)?.message ?? lastErr}`, { cause: lastErr })
     return { verdict: 'unsure', reason: 'malformed model output', raw: lastRaw, model, promptVersion: PROMPT_VERSION }
   }
