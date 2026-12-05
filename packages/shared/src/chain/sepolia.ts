@@ -19,7 +19,7 @@ export function createSepoliaClient(opts: { rpcUrl: string; chainId?: bigint }):
   return {
     chainId,
     name: 'sepolia',
-    latestBlock: () => pub.getBlockNumber(),
+    latestBlock: () => pub.getBlockNumber({ cacheTime: 0 }), // viem caches ~4s by default; callers need the real head
     async getLogs(f) {
       const raw = await pub.request({
         method: 'eth_getLogs',
