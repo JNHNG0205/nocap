@@ -120,7 +120,7 @@ if (isAnvil) {
   const deployer = privateKeyToAccount(toHex(mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex: 0 }).getHdKey().privateKey!), { nonceManager })
   const deployed = await deployStub(createWalletClient({ account: deployer, chain, transport: http(RPC_URL) }), client, [acct('evaluator-standin').address], DEMO_WINDOWS)
   addresses = { chainId: chain.id, ...deployed }
-  writeFileSync(new URL('../../../config/addresses.anvil.json', import.meta.url), JSON.stringify(addresses, null, 2) + '\n')
+  // Addresses go to the run file only; config/addresses.anvil.json belongs to deploy:anvil.
 } else {
   // TODO(D): pinning service for Sepolia/Tachi (decision pending), and C's evaluator intake.
   fail(`${CHAIN}: not wired yet. Needs an IPFS pinning service (decision pending) and C's evaluator (EVALUATOR_URL).`)
