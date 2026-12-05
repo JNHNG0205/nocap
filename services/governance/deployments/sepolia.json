@@ -14,6 +14,10 @@
       "action": "configure:role-batch",
       "hash": "0x7e7a06cf3fb97cb528201c9405f9fbe7d2e7f45668f090e98c09665671f3be54",
       "explorer": "https://sepolia.etherscan.io/tx/0x7e7a06cf3fb97cb528201c9405f9fbe7d2e7f45668f090e98c09665671f3be54"
+    },
+    {
+      "action": "freeze-request",
+      "txId": "4"
     }
   ],
   "account": "0x726aeff7dc7BB547723a1234922E5C25E3CA7F63",
