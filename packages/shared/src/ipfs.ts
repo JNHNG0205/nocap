@@ -1,3 +1,5 @@
+import { CID } from 'multiformats/cid'
+
 export class IpfsError extends Error {
   constructor(message: string, readonly status?: number) {
     super(message)
@@ -34,10 +36,17 @@ export function createIpfsClient(opts: {
       return json.Key
     },
     async get(cid) {
+      // The CID is seller-controlled (JobSubmitted.deliveryCid): only a parsed CID goes into the URL.
+      let parsed: string
+      try {
+        parsed = CID.parse(cid).toString()
+      } catch {
+        throw new IpfsError('ipfs get: invalid CID')
+      }
       const ctl = new AbortController()
       const timer = setTimeout(() => ctl.abort(new IpfsError('ipfs get timeout')), GET_TIMEOUT_MS)
       try {
-        const res = await f(`${gw}/ipfs/${cid}`, { signal: ctl.signal })
+        const res = await f(`${gw}/ipfs/${parsed}`, { signal: ctl.signal })
         if (!res.ok) throw new IpfsError(`ipfs get failed: ${res.status}`, res.status)
         return new Uint8Array(await res.arrayBuffer())
       } finally {
