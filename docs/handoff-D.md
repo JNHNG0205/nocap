@@ -41,6 +41,12 @@ I'd suggest (a): agent tools and the evaluator also need `state`, `confirmDeadli
   completed job is still a payment from `buyer` to `seller` (take them from `JobFunded`). Scenario 4
   (WeatherBot ⇄ NewsBot, $10 each way within an hour) pays only through the escrow; if escrow jobs aren't treated
   as buyer→seller transfers for TRD 6.5 step 2, the swap is never detected and the statement isn't $10 swapped.
+- **Funding must come before the purchase.** Because escrow jobs count as buyer→seller payments,
+  WeatherBot's $10 of purchases from NewsBot is a 1-hop path WeatherBot→NewsBot. If TRD 6.5 step 1
+  counts it, NewsBot is labelled self-paid before step 2 is reached: $50 self-paid, $0 swapped.
+  The seeding orders it so NewsBot buys first (own minted USDC) and WeatherBot buys back after,
+  within the hour. Please only count transfers made *before* a buyer's purchases as funding paths
+  for step 1; step 2 (seller paid the buyer, similar amount, within the window) then catches the swap.
 - **Mock USDC mints are `Transfer`s from `0x0`.** Please treat the zero address as a hub (or skip mints), so two
   wallets that both minted aren't linked through it.
 - **One gas faucet.** All demo gas comes from one dedicated wallet. Please list it in `config/hub-list.json` with type
@@ -48,8 +54,10 @@ I'd suggest (a): agent tools and the evaluator also need `state`, `confirmDeadli
 - **One simulated exchange.** Scenario 3 and 5 buyers are funded from one wallet, to be listed with type
   `simulated-exchange` (TRD 6.3), labelled on the dashboard.
 - **Seed list.** D runs the 3 seed-list sellers; their addresses come with the manifest for `config/seed-list.json`.
-- **Scenario manifest** (every demo wallet, its role, funding source, expected label and amount) will be in
-  `services/agents/` and is meant as your fixture for the PRD 7 statement.
+- **Scenario manifest:** `services/agents/scenarios/manifest.json` + README. Every demo wallet, its role, gas and
+  USDC source, expected label and dollar amount, plus the ordered steps. `expected` is the PRD 7 statement.
+  Stable wallets (faucet, sim-exchange, sellers, seed sellers) have fixed addresses from one mnemonic;
+  I will send you the addresses for the hub list and seed list.
 
 ## For C (evaluator)
 
