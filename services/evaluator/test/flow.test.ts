@@ -212,6 +212,8 @@ describe('flow (fake chain + IPFS)', () => {
     expect(chain.sends).toHaveLength(0)
     expect(store.getJob(j.job)?.state).toBe(JobState.Completed)
     expect(store.openJobs(SEPOLIA)).toHaveLength(0)
+    expect(store.getReveal(j.job)).toBeNull() // (c) plaintext purged although the verdict was not ours
+    expect(store.getJob(j.job)?.verdictTx).toBeNull()
   })
 
   test('settled while our tx is in flight (revert) → no crash, no retry', async () => {
@@ -223,8 +225,97 @@ describe('flow (fake chain + IPFS)', () => {
     await tick(deps, ctx)
     expect(chain.sends.map((s) => s.ok)).toEqual([false])
     expect(store.getJob(j.job)?.state).toBe(JobState.Rejected)
+    expect(store.getReveal(j.job)).toBeNull()
     await tick(deps, ctx)
     expect(chain.sends).toHaveLength(1)
+  })
+
+  test('(a) our tx landed but the RPC timed out → re-read sees it settled; plaintext purged, no resend', async () => {
+    const j = mkJob()
+    request(j)
+    await tick(deps, ctx)
+    store.putReveal(j.job, j.reveal)
+    chain.onSend = (id) => {
+      chain.setState(id, JobState.Completed)
+      throw new Error('receipt timeout')
+    }
+    await tick(deps, ctx)
+    expect(store.getReveal(j.job)).toBeNull()
+    expect(store.getJob(j.job)?.state).toBe(JobState.Completed)
+    expect(store.openJobs(SEPOLIA)).toHaveLength(0)
+    chain.onSend = undefined
+    await tick(deps, ctx)
+    expect(chain.sends).toHaveLength(0)
+  })
+
+  test('(b) LLM outage through both windows → done: plaintext purged; refunded job leaves openJobs', async () => {
+    judge = async () => {
+      throw new LlmUnavailableError('down')
+    }
+    const j = mkJob()
+    request(j)
+    await tick(deps, ctx)
+    store.putReveal(j.job, j.reveal)
+    for (const t of [930n, 1_930n]) {
+      now = t
+      await tick(deps, ctx)
+    }
+    expect(store.getReveal(j.job)).not.toBeNull()
+    now = FINAL_DEADLINE - MARGIN // past the last window: done
+    const reads = chain.calls
+    await tick(deps, ctx)
+    expect(store.getReveal(j.job)).toBeNull()
+    expect(chain.sends).toHaveLength(0)
+    expect(store.openJobs(SEPOLIA)).toHaveLength(1) // nobody has claimed the refund yet
+    await tick(deps, ctx)
+    expect(chain.calls - reads).toBe(1) // read once per process, not every tick
+    chain.setState(1n, JobState.Refunded) // claimRefund
+    store.close()
+    store = openStore(join(dir, 'e.sqlite'))
+    deps = { ...deps, store }
+    await tick(deps, ctx) // after a restart the job is read again and leaves openJobs
+    expect(store.getJob(j.job)?.state).toBe(JobState.Refunded)
+    expect(store.openJobs(SEPOLIA)).toHaveLength(0)
+    expect(chain.sends).toHaveLength(0)
+  })
+
+  test('clock passes the window while the judge runs → not sent this tick; backup sends in Window B', async () => {
+    const j = mkJob()
+    request(j)
+    await tick(deps, ctx)
+    store.putReveal(j.job, j.reveal)
+    now = EVAL_DEADLINE - MARGIN - 10n // last tick of Window A
+    judge = async (r, d) => {
+      now = EVAL_DEADLINE - MARGIN + 1n // the LLM retries took us past the margin
+      return judgeOf('pass')(r, d)
+    }
+    await tick(deps, ctx)
+    expect(chain.sends).toHaveLength(0)
+    expect(store.getReveal(j.job)).not.toBeNull()
+    judge = judgeOf('pass')
+    now = EVAL_DEADLINE
+    await tick(deps, ctx)
+    expect(chain.sends.map((s) => s.from)).toEqual([BACKUP_ADDR])
+  })
+
+  test('persistent revert → at most MAX_REVERTS sends per job until restart', async () => {
+    const j = mkJob()
+    request(j)
+    await tick(deps, ctx)
+    store.putReveal(j.job, j.reveal)
+    chain.revertAll = true
+    for (let i = 0; i < 6; i++) await tick(deps, ctx)
+    expect(chain.sends.map((s) => s.ok)).toEqual([false, false, false])
+    expect(store.getReveal(j.job)).not.toBeNull() // still UnderEvaluation on chain: not settled
+  })
+
+  test('stopping → tick does no further jobs', async () => {
+    const j = mkJob()
+    request(j)
+    await tick(deps, ctx)
+    store.putReveal(j.job, j.reveal)
+    await tick({ ...deps, stopping: () => true }, ctx)
+    expect(chain.sends).toHaveLength(0)
   })
 
   test('sendVerdict returns null for a settled job and throws on an IPFS CID mismatch', async () => {

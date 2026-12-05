@@ -14,6 +14,8 @@ export interface Store {
   getReveal(k: JobKey): Reveal | null
   /** Records the verdict tx and purges plaintext (deliverable, eph_priv, request). */
   markDecided(k: JobKey, tx: Hex): void
+  /** Purges plaintext (deliverable, eph_priv, request) without a verdict tx: the job ended without our verdict. */
+  purgeReveal(k: JobKey): void
   /** UnderEvaluation jobs on that chain with no verdict tx yet, ordered by escrow, jobId. */
   openJobs(chainId: bigint): StoredJob[]
   getCursor(chainId: bigint): bigint | null
@@ -120,6 +122,9 @@ export function openStore(path: string): Store {
         db.exec('ROLLBACK')
         throw e
       }
+    },
+    purgeReveal(k) {
+      purge.run(...key(k))
     },
     openJobs(chainId) {
       return (open.all(chainId.toString(), UNDER_EVALUATION) as JobRow[]).map(toJob)

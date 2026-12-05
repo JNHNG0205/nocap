@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url'
 import type { Hex } from 'viem'
-import { createIpfsClient, createSepoliaClient, createTachiClient, type ChainClient, type IpfsClient, type Signer } from '@nocap/shared'
+import { TxFailedError, createIpfsClient, createSepoliaClient, createTachiClient, type ChainClient, type IpfsClient, type Signer } from '@nocap/shared'
 import { loadConfig } from './config.js'
 import { openStore, type Store } from './store.js'
 import { createServer } from './server.js'
@@ -10,11 +10,13 @@ import { nextAction } from './core/schedule.js'
 import { evaluate, rejectDecision } from './core/evaluate.js'
 import { createClaudeJudge } from './llm/judge.js'
 import { LlmUnavailableError } from './errors.js'
-import { pollChain } from './watcher.js'
+import { pollChain, readJob } from './watcher.js'
 import { sendVerdict } from './verdict.js'
-import type { Decision, Judge } from './types.js'
+import type { Decision, JobKey, Judge } from './types.js'
 
 export const TICK_MS = 10_000
+/** Reverting sends per job before we stop trying it (until restart), so a persistent revert can't burn gas every tick. */
+export const MAX_REVERTS = 3
 
 export type TickDeps = {
   store: Store
@@ -26,10 +28,20 @@ export type TickDeps = {
   now: () => bigint
   /** Never pass keys, reveals or plaintext here. */
   log: (msg: string) => void
+  /** True once shutdown started: the tick stops between jobs. */
+  stopping?: () => boolean
 }
 export type ChainCtx = { client: ChainClient; escrow: Hex; marginSec: bigint; startBlock: bigint }
 
 const running = new WeakSet<ChainClient>()
+// In-memory, per store (a restart resets both).
+const reverts = new WeakMap<Store, Map<string, number>>()
+const expiredRead = new WeakMap<Store, Set<string>>()
+const perStore = <T>(m: WeakMap<Store, T>, s: Store, init: () => T): T => {
+  if (!m.has(s)) m.set(s, init())
+  return m.get(s)!
+}
+const jk = (k: JobKey) => `${k.chainId}:${k.escrow.toLowerCase()}:${k.jobId}`
 const errMsg = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e))
 
 /**
@@ -59,7 +71,10 @@ async function runTick(deps: TickDeps, chain: ChainCtx): Promise<void> {
   }
 
   const addr = { main: client.addressOf(keys.main), backup: client.addressOf(keys.backup) }
+  const revertCount = perStore(reverts, store, () => new Map<string, number>())
+  const expired = perStore(expiredRead, store, () => new Set<string>())
   for (const job of store.openJobs(client.chainId)) {
+    if (deps.stopping?.()) return
     if (job.escrow.toLowerCase() !== escrow.toLowerCase()) continue
     const tag = `${client.name} job ${job.jobId}`
     try {
@@ -70,8 +85,23 @@ async function runTick(deps: TickDeps, chain: ChainCtx): Promise<void> {
         if (availability !== 'pending') store.setAvailability(job, availability)
       }
       const reveal = store.getReveal(job)
-      const action = nextAction(now, { ...job, availability, hasValidReveal: reveal !== null }, addr, marginSec)
-      if (action.kind === 'done' || action.kind === 'wait') continue
+      const view = { ...job, availability, hasValidReveal: reveal !== null }
+      const action = nextAction(now, view, addr, marginSec)
+      if (action.kind === 'wait') continue
+      if (action.kind === 'done') {
+        // Both windows are over without our verdict: the plaintext goes now. Record the chain's state once
+        // per process (a refunded job leaves openJobs; one still awaiting claimRefund is just skipped).
+        store.purgeReveal(job)
+        if (!expired.has(jk(job))) {
+          expired.add(jk(job))
+          store.upsertJob(await readJob(client, escrow, job.jobId))
+        }
+        continue
+      }
+      if ((revertCount.get(jk(job)) ?? 0) >= MAX_REVERTS) {
+        log(`${tag}: ${MAX_REVERTS} reverted sends, not sending again until restart`)
+        continue
+      }
 
       const evaluator = addr[action.signer]
       let decision: Decision
@@ -86,7 +116,19 @@ async function runTick(deps: TickDeps, chain: ChainCtx): Promise<void> {
           continue
         }
       }
-      const tx = await sendVerdict(client, escrow, keys[action.signer], decision, ipfs, store)
+      // `now` was sampled before availability, the judge and IPFS: re-check the window right before sending.
+      const again = nextAction(deps.now(), view, addr, marginSec)
+      if (!('signer' in again) || again.kind !== action.kind || again.signer !== action.signer) {
+        log(`${tag}: window moved while deciding (${action.kind} → ${again.kind}), not sending this tick`)
+        continue
+      }
+      let tx: Hex | null
+      try {
+        tx = await sendVerdict(client, escrow, keys[action.signer], decision, ipfs, store)
+      } catch (e) {
+        if (e instanceof TxFailedError) revertCount.set(jk(job), (revertCount.get(jk(job)) ?? 0) + 1)
+        throw e
+      }
       log(tx ? `${tag}: ${decision.outcome} sent by ${action.signer} ${client.explorerTx(tx)}` : `${tag}: already settled, nothing sent`)
     } catch (e) {
       log(`${tag}: ${errMsg(e)}`)
@@ -102,6 +144,7 @@ export async function main(env: Record<string, string | undefined> = process.env
   if (!cfg.ipfsApiUrl || !cfg.ipfsGatewayUrl) throw new Error('IPFS_API_URL and IPFS_GATEWAY_URL are required')
 
   const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`)
+  let stopping = false
   const store = openStore(cfg.dbPath)
   const deps: TickDeps = {
     store,
@@ -111,6 +154,7 @@ export async function main(env: Record<string, string | undefined> = process.env
     codeRef: cfg.codeRef,
     now: () => BigInt(Math.floor(Date.now() / 1000)),
     log,
+    stopping: () => stopping,
   }
   const chains: ChainCtx[] = cfg.chains.map((c) => ({
     client: c.name === 'sepolia' ? createSepoliaClient({ rpcUrl: c.rpcUrl }) : createTachiClient({ baseUrl: c.rpcUrl }),
@@ -144,9 +188,11 @@ export async function main(env: Record<string, string | undefined> = process.env
     return setInterval(() => run(c), TICK_MS)
   })
 
-  let stopping = false
   const stop = async (sig: string) => {
-    if (stopping) return
+    if (stopping) {
+      log(`${sig} again: exiting now`)
+      process.exit(1)
+    }
     stopping = true
     log(`${sig}: stopping`)
     timers.forEach(clearInterval)
