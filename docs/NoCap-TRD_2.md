@@ -313,7 +313,7 @@ The statement is pinned to IPFS; its CID goes to ENS (section 7).
 
 | Role | Requests (time-locked) | Approves |
 |---|---|---|
-| EVALUATOR | `SellerStake.executeSlash`, `Feedback.override`, `EvaluatorRegistry.remove` | Nothing |
+| EVALUATOR | `SellerStake.executeSlash`, `Feedback.overrideOutcome`, `EvaluatorRegistry.remove` | Nothing |
 | ADMIN | `EvaluatorRegistry.add`, `SeedList.update`, `setGovernance` on SellerStake, SeedList and Feedback | Nothing |
 | EXECUTOR | Nothing | Approves, or instantly cancels, every pending request |
 | OWNER / BROADCASTER / RECOVERY | Setup only (see 9.1) | Nothing |
@@ -327,7 +327,7 @@ Only these calls can be made through the account:
 - `SellerStake.executeSlash` (a slash is killed by the EXECUTOR cancelling the pending request instantly)
 - `EvaluatorRegistry.add`, `EvaluatorRegistry.remove`
 - `SeedList.update` (hash of the new seed list)
-- `Feedback.override(jobId, outcome)` (feedback and audit record only, see 3.6)
+- `Feedback.overrideOutcome(uint256 jobId, uint8 outcome)` (feedback and audit record only, see 3.6). Not `override`: that is a reserved Solidity keyword
 - `setGovernance(address)` on SellerStake, SeedList and Feedback (account rotation, 9.1). EvaluatorRegistry has no `setGovernance`: role A's registry has a one-shot `handOverGovernance(account)` (interim deployer to the governed account), so after handover its governance can't be rotated (15)
 
 Any other target is rejected on-chain.
@@ -477,3 +477,4 @@ Questions 1 and 2 remain open. Sources for the answers above: `docs/research-not
 | 24 | `setGovernance` on SellerStake, SeedList, Feedback; EvaluatorRegistry uses one-shot `handOverGovernance`, so it can't be rotated after handover (trust assumption) | 2, 9.2, 9.3, 15 |
 | 25 | Slashed remainder goes to `0x…dEaD` because MockUSDC has no `burn` | 9.4, 9.5 |
 | 26 | SeedList and Feedback are built by role C | 2 |
+| 27 | `Feedback.override(uint256,uint8)` renamed `Feedback.overrideOutcome(uint256,uint8)`: `override` is a reserved Solidity keyword. Feedback is bound to one Escrow (immutable `escrow`) because jobIds are unique only per Escrow | 9.2, 9.3 |

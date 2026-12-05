@@ -32,7 +32,7 @@
 | `packages/shared/src/abi/SellerStake.json` | C (generated) | `forge inspect` output |
 | `packages/shared/src/chain/*` | C (used by A, B, D) | `ChainClient` for Sepolia and Tachi (§4) |
 | `contracts/src/governance/Governed.sol` | C (inherited by A's contracts) | `onlyGovernance`, `setGovernance` (§6.1) |
-| `contracts/src/interfaces/IBurnableERC20.sol` | C | `burn(uint256)` interface (A's MockUSDC implements it) |
+| `contracts/src/interfaces/IBurnableERC20.sol` | C | IERC20 subset (`transfer`, `transferFrom`, `balanceOf`, `decimals`); MockUSDC has no burn |
 | `contracts/src/SellerStake.sol` | C | Stake, challenge, slash (§6.2) |
 | `services/governance/` | C | Bloxchain account setup, freeze and actions (§7) |
 | `services/evaluator/` | C | Evaluator service (§8) |
@@ -256,20 +256,23 @@ uint256 public nextChallengeId;
 contract SeedList is Governed {
   bytes32 public seedListHash;
   uint64  public version;
-  event SeedListUpdated(uint64 version, bytes32 previousHash, bytes32 newHash);
+  event SeedListUpdated(uint64 indexed version, bytes32 previousHash, bytes32 newHash);
   error ZeroHash();
   function update(bytes32 newHash) external onlyGovernance;   // zero hash reverts; version++; emits SeedListUpdated
 }
 contract Feedback is Governed {
   struct Override { uint8 outcome; uint64 overriddenAt; }
-  mapping(uint256 => Override) public overrides;               // by jobId
+  address public immutable escrow;                             // the one Escrow whose jobIds this records; zero reverts ZeroEscrow
+  mapping(uint256 => Override) public overrides;               // by jobId (of `escrow`)
   event FeedbackOverridden(uint256 indexed jobId, uint8 outcome);
-  error BadOutcome();
-  function override(uint256 jobId, uint8 outcome) external onlyGovernance;   // 1 = Completed, 2 = Rejected, else BadOutcome
+  error BadOutcome(uint8 outcome);
+  error ZeroEscrow();
+  constructor(address governance_, address escrow_);
+  function overrideOutcome(uint256 jobId, uint8 outcome) external onlyGovernance;   // 1 = Completed, 2 = Rejected, else BadOutcome
 }
 ```
 - `SeedList.update` is the only writer of `seedListHash`. The first update gives `version = 1` and `previousHash = 0x0`.
-- `Feedback.override` stores `{outcome, overriddenAt = block.timestamp}` and emits `FeedbackOverridden`. It never moves funds and never touches Escrow state (TRD 3.6; invariant 2).
+- `Feedback.overrideOutcome` (not `override`: a reserved Solidity keyword) stores `{outcome, overriddenAt = block.timestamp}` and emits `FeedbackOverridden`. It never moves funds and never touches Escrow state (TRD 3.6; invariant 2).
 - Both inherit `Governed` (§6.1), so both get `setGovernance`.
 
 ---
@@ -303,7 +306,7 @@ type PermissionPlan  = { functions: FunctionReg[]; whitelist: { selector: Hex; t
 | Target | Signature | Requested by |
 |---|---|---|
 | SellerStake | `executeSlash(uint256,uint256)` | EVALUATOR |
-| Feedback | `override(uint256,uint8)` *(A confirms the signature)* | EVALUATOR |
+| Feedback | `overrideOutcome(uint256,uint8)` (`override` is a Solidity keyword) | EVALUATOR |
 | EvaluatorRegistry | `remove(address)` | EVALUATOR |
 | EvaluatorRegistry | `add(address)` | ADMIN |
 | SeedList | `update(bytes32)` | ADMIN |
@@ -315,7 +318,7 @@ type PermissionPlan  = { functions: FunctionReg[]; whitelist: { selector: Hex; t
 
 | Role | Target selectors | Handler | Actions |
 |---|---|---|---|
-| NOCAP_EVALUATOR | executeSlash, override, remove | `executeWithTimeLock` | `EXECUTE_TIME_DELAY_REQUEST` (0) |
+| NOCAP_EVALUATOR | executeSlash, overrideOutcome, remove | `executeWithTimeLock` | `EXECUTE_TIME_DELAY_REQUEST` (0) |
 | NOCAP_ADMIN | add, update, setGovernance | `executeWithTimeLock` | `EXECUTE_TIME_DELAY_REQUEST` (0) |
 | NOCAP_EXECUTOR | all six | `approveTimeLockExecution` | `EXECUTE_TIME_DELAY_APPROVE` (1) |
 | NOCAP_EXECUTOR | all six | `cancelTimeLockExecution` | `EXECUTE_TIME_DELAY_CANCEL` (2) |
@@ -346,7 +349,7 @@ Invariants that `buildPermissionPlan` must uphold (unit-tested):
 | OWNER | `GOV_OWNER_KEY` | Mint, sign config, freeze request and approve |
 | BROADCASTER | `GOV_BROADCASTER_KEY` | Submit config batches (setup only) |
 | RECOVERY | `GOV_RECOVERY_KEY` | Never used. Disclosed |
-| EVALUATOR role | `GOV_EVALUATOR_KEY` | Request slash, override, remove |
+| EVALUATOR role | `GOV_EVALUATOR_KEY` | Request slash, overrideOutcome, remove |
 | ADMIN role | `GOV_ADMIN_KEY` | Request add, update, setGovernance |
 | EXECUTOR role | `GOV_EXECUTOR_KEY` | Approve and cancel |
 | Evaluator service main / backup | `EVALUATOR_MAIN_KEY`, `EVALUATOR_BACKUP_KEY` | `complete` / `reject` on both chains. Separate from the governance keys |
@@ -548,7 +551,7 @@ The seller tool (D) reads the evaluator URL from `packages/shared/src/config.ts`
 ## §10 Cross-team asks (send these to A, B, D, E)
 | To | Ask |
 |---|---|
-| A | §5: `jobs()` (done), indexed `jobId`, party check, demo windows (`MockUSDC.burn` dropped: slash sends to 0x…dEaD), `Governed` on three contracts, `evm_version cancun` in `foundry.toml`, register the **Tachi-derived** evaluator addresses in Tachi's registry |
+| A | §5: `jobs()` (done), indexed `jobId`, party check, demo windows (`MockUSDC.burn` dropped: slash sends to 0x…dEaD), `Governed` on SellerStake, SeedList and Feedback (all role C); EvaluatorRegistry uses `handOverGovernance`, `evm_version cancun` in `foundry.toml`, register the **Tachi-derived** evaluator addresses in Tachi's registry |
 | B | Read `SlashExecuted` to correct real revenue. Use `ChainClient.getLogs` on Tachi |
 | D | §3.1 vectors, §3.2, §3.3, §8.6 (retry on 409), `EVALUATOR_URL` |
 | E | §3.3 shape in the `agent-context` record, `SlashExecuted` triggers subname prune |
