@@ -13,7 +13,9 @@
     "typescript": "^5.9.3"
   },
   "exports": {
-    "./ens": "./src/ens/index.ts"
+    "./ens": "./src/ens/index.ts",
+    "./ens/keys": "./src/ens/keys.ts",
+    "./ens/text": "./src/ens/text.ts"
   },
   "scripts": {
     "test": "tsx --test test/*.test.ts",
