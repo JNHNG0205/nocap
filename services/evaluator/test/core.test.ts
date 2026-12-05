@@ -40,7 +40,7 @@ describe('checkReveal (§8.2)', () => {
     expect(checkReveal({ ...job, buyerEncKey: ('0x' + 'ab'.repeat(31)) as Hex }, reveal)).toEqual({ ok: false, reason: 'bad-input' })
   })
   test('state Completed → bad-input', () => {
-    const { job, reveal } = makeJob(DELIVERABLE, { state: 3 })
+    const { job, reveal } = makeJob(DELIVERABLE, { state: 4 })
     expect(checkReveal(job, reveal)).toEqual({ ok: false, reason: 'bad-input' })
   })
   test.each([

@@ -28,7 +28,7 @@ const ESCROW = '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed' as Hex
 const CODE_REF = 'git:0123456789abcdef'
 const SEPOLIA = 11155111n
 const MARGIN = 60n
-// Window A ends at 1000-60 = 940; last tick of A at 930. Window B is [1000, 1940).
+// Window A ends at 1000-60 = 940; last tick of A at 930. Window B is [1001, 1940) (Escrow: takeover only after evalDeadline).
 const EVAL_DEADLINE = 1_000n
 const FINAL_DEADLINE = 2_000n
 
@@ -78,6 +78,9 @@ function setup(c: FakeChain = new FakeChain({ chainId: SEPOLIA, escrow: ESCROW }
   chain = c
   ctx = { client: chain, escrow: ESCROW, marginSec: MARGIN, startBlock: 0n }
 }
+/** EvaluationRequested scans (readJob's backward JobFunded/JobSubmitted lookups filtered out). */
+const scans = () =>
+  chain.logQueries.filter((q) => q.topics?.length === 1).map(({ fromBlock, toBlock }) => ({ fromBlock, toBlock }))
 /** Puts the job on chain and its ciphertext on IPFS. */
 function request(j: ReturnType<typeof mkJob>, c = chain) {
   ipfs.blobs.set(j.job.deliveryCid, j.blob)
@@ -293,7 +296,7 @@ describe('flow (fake chain + IPFS)', () => {
     expect(chain.sends).toHaveLength(0)
     expect(store.getReveal(j.job)).not.toBeNull()
     judge = judgeOf('pass')
-    now = EVAL_DEADLINE
+    now = EVAL_DEADLINE + 1n
     await tick(deps, ctx)
     expect(chain.sends.map((s) => s.from)).toEqual([BACKUP_ADDR])
   })
@@ -346,7 +349,7 @@ describe('flow (fake chain + IPFS)', () => {
     chain.block = 4_499n
     request(j) // block 4500
     await tick(deps, ctx)
-    expect(chain.logQueries).toEqual([
+    expect(scans()).toEqual([
       { fromBlock: 0n, toBlock: 1_999n },
       { fromBlock: 2_000n, toBlock: 3_999n },
       { fromBlock: 4_000n, toBlock: 4_500n },
@@ -360,7 +363,7 @@ describe('flow (fake chain + IPFS)', () => {
     deps = { ...deps, store }
     chain.logQueries = []
     await tick(deps, ctx)
-    expect(chain.logQueries).toEqual([{ fromBlock: 4_501n, toBlock: 4_501n }])
+    expect(scans()).toEqual([{ fromBlock: 4_501n, toBlock: 4_501n }])
     expect(chain.sends).toHaveLength(1)
     expect(store.getJob(j.job)?.verdictTx).not.toBeNull()
   })
@@ -382,7 +385,10 @@ describe('flow (fake chain + IPFS)', () => {
     now = 990n // the gap between windows: nobody acts
     await tick(deps, ctx)
     expect(chain.sends).toHaveLength(0)
-    now = EVAL_DEADLINE // Window B: the key that was not assigned
+    now = EVAL_DEADLINE // exactly evalDeadline: still the gap
+    await tick(deps, ctx)
+    expect(chain.sends).toHaveLength(0)
+    now = EVAL_DEADLINE + 1n // Window B: the key that was not assigned
     await tick(deps, ctx)
     expect(chain.sends.map((s) => [s.fn, s.from])).toEqual([['complete', BACKUP_ADDR]])
     expect(reasonOf(chain.sends[0].reasonHash).evaluator.toLowerCase()).toBe(BACKUP_ADDR)
@@ -395,7 +401,7 @@ describe('flow (fake chain + IPFS)', () => {
     store.putReveal(j.job, j.reveal)
     await tick(deps, ctx)
     expect(chain.sends).toHaveLength(0)
-    now = EVAL_DEADLINE
+    now = EVAL_DEADLINE + 1n
     await tick(deps, ctx)
     expect(chain.sends.map((s) => s.from)).toEqual([MAIN_ADDR])
   })

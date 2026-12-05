@@ -43,7 +43,7 @@ describe('POST /reveal (§8.6)', () => {
   })
   test('409 when job is not UnderEvaluation', async () => {
     await start()
-    store.upsertJob({ ...job, state: 3 })
+    store.upsertJob({ ...job, state: 4 })
     expect((await post(body())).status).toBe(409)
   })
   test('422 on junk, nothing stored, later valid still accepted', async () => {

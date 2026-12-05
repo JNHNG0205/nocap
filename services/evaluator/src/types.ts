@@ -1,4 +1,4 @@
-import type { Hex, ReasonDoc, RejectCode } from '@nocap/shared'
+import { JobState, type Hex, type ReasonDoc, type RejectCode } from '@nocap/shared'
 
 export type { RejectCode }
 
@@ -29,5 +29,5 @@ export type Action =
   | { kind: 'reject'; code: 'NO_VALID_REVEAL' | 'UNAVAILABLE'; signer: 'main' | 'backup' }
 export type Availability = 'pending' | 'ok' | 'bad'
 
-/** Escrow JobState (tech §3, uint8 0..5). */
-export const UNDER_EVALUATION = 2
+/** Escrow.sol `State.UnderEvaluation` (3). */
+export const UNDER_EVALUATION = JobState.UnderEvaluation

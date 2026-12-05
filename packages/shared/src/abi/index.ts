@@ -735,4 +735,4 @@ export const sellerStakeAbi = [
   }
 ] as const
 
-export { escrowAbi, JobState } from './escrow.js'
+export { escrowAbi, evaluatorRegistryAbi, JobState } from './escrow.js'

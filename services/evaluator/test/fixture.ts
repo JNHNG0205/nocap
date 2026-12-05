@@ -38,7 +38,7 @@ export function makeJob(deliverable = DELIVERABLE, over: Partial<JobView> = {}):
     assignedEvaluator: '0x000000000000000000000000000000000000a11c',
     evalDeadline: 1_000n,
     finalDeadline: 2_000n,
-    state: 2,
+    state: 3,
     ...over,
   }
   return { job, reveal: { request: REQUEST, agentContext: AGENT_CONTEXT, deliverable, ephPriv: EPH_PRIV, nonce: NONCE } }

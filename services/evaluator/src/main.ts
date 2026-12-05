@@ -10,7 +10,7 @@ import { nextAction } from './core/schedule.js'
 import { evaluate, rejectDecision } from './core/evaluate.js'
 import { createClaudeJudge } from './llm/judge.js'
 import { LlmUnavailableError } from './errors.js'
-import { pollChain, readJob } from './watcher.js'
+import { checkKeysApproved, pollChain, readJobState } from './watcher.js'
 import { sendVerdict } from './verdict.js'
 import type { Decision, JobKey, Judge } from './types.js'
 
@@ -94,7 +94,7 @@ async function runTick(deps: TickDeps, chain: ChainCtx): Promise<void> {
         store.purgeReveal(job)
         if (!expired.has(jk(job))) {
           expired.add(jk(job))
-          store.upsertJob(await readJob(client, escrow, job.jobId))
+          store.setState(job, (await readJobState(client, escrow, job.jobId)).state)
         }
         continue
       }
@@ -156,14 +156,23 @@ export async function main(env: Record<string, string | undefined> = process.env
     log,
     stopping: () => stopping,
   }
-  const chains: ChainCtx[] = cfg.chains.map((c) => ({
+  const configured: ChainCtx[] = cfg.chains.map((c) => ({
     client: c.name === 'sepolia' ? createSepoliaClient({ rpcUrl: c.rpcUrl }) : createTachiClient({ baseUrl: c.rpcUrl }),
     escrow: c.escrow,
     marginSec: c.marginSec,
     startBlock: c.startBlock,
   }))
-  for (const c of chains)
+  const chains: ChainCtx[] = []
+  for (const c of configured) {
     log(`${c.client.name}: escrow ${c.escrow}, main ${c.client.addressOf(deps.keys.main)}, backup ${c.client.addressOf(deps.keys.backup)}`)
+    try {
+      await checkKeysApproved(c.client, c.escrow, deps.keys, log)
+      chains.push(c)
+    } catch (e) {
+      log(`ERROR ${c.client.name}: not starting this chain (${errMsg(e)})`)
+    }
+  }
+  if (!chains.length) throw new Error('no chain started: see the ERROR lines above (evaluator keys not approved, or registry unreadable)')
 
   const server = createServer({
     store,

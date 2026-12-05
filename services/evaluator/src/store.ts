@@ -8,6 +8,8 @@ export interface Store {
   upsertJob(j: JobView): void
   getJob(k: JobKey): StoredJob | null
   setAvailability(k: JobKey, v: Availability): void
+  /** Records a re-read on-chain state; every other field stays. */
+  setState(k: JobKey, state: number): void
   /** Stores a valid reveal. Returns false if one is already stored for the job (first wins). */
   putReveal(k: JobKey, r: Reveal, receivedAt?: number): boolean
   /** null when none is stored or it was purged after the verdict. */
@@ -76,6 +78,7 @@ export function openStore(path: string): Store {
       eval_deadline=excluded.eval_deadline, final_deadline=excluded.final_deadline, state=excluded.state`)
   const getJob = q('SELECT * FROM jobs WHERE chain_id=? AND escrow=? AND job_id=?')
   const setAvail = q('UPDATE jobs SET availability=? WHERE chain_id=? AND escrow=? AND job_id=?')
+  const setState = q('UPDATE jobs SET state=? WHERE chain_id=? AND escrow=? AND job_id=?')
   const putReveal = q(`INSERT OR IGNORE INTO reveals (chain_id, escrow, job_id, request, agent_context, deliverable, eph_priv, nonce,
       received_at) VALUES (?,?,?,?,?,?,?,?,?)`)
   const getReveal = q('SELECT request, agent_context, deliverable, eph_priv, nonce FROM reveals WHERE chain_id=? AND escrow=? AND job_id=?')
@@ -96,6 +99,9 @@ export function openStore(path: string): Store {
     },
     setAvailability(k, v) {
       setAvail.run(v, ...key(k))
+    },
+    setState(k, state) {
+      setState.run(state, ...key(k))
     },
     putReveal(k, r, receivedAt = Math.floor(Date.now() / 1000)) {
       const res = putReveal.run(...key(k), r.request, r.agentContext, r.deliverable, r.ephPriv, r.nonce, receivedAt)

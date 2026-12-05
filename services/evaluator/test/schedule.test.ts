@@ -30,16 +30,22 @@ describe('nextAction (§8.3)', () => {
     expect(act(100n, { assigned: BACKUP })).toEqual({ kind: 'evaluate', signer: 'backup' }))
   test('window A, foreign assigned → wait', () => expect(act(100n, { assigned: FOREIGN })).toEqual({ kind: 'wait' }))
   test('window B, main assigned → evaluate/backup', () =>
-    expect(act(1000n)).toEqual({ kind: 'evaluate', signer: 'backup' }))
+    expect(act(1001n)).toEqual({ kind: 'evaluate', signer: 'backup' }))
   test('window B, backup assigned → evaluate/main', () =>
-    expect(act(1000n, { assigned: BACKUP })).toEqual({ kind: 'evaluate', signer: 'main' }))
+    expect(act(1001n, { assigned: BACKUP })).toEqual({ kind: 'evaluate', signer: 'main' }))
   test('window B, foreign assigned → evaluate/main', () =>
-    expect(act(1000n, { assigned: FOREIGN })).toEqual({ kind: 'evaluate', signer: 'main' }))
+    expect(act(1001n, { assigned: FOREIGN })).toEqual({ kind: 'evaluate', signer: 'main' }))
   test('case-insensitive address match', () =>
     expect(act(100n, { assigned: MAIN.toUpperCase().replace('0X', '0x') as Hex })).toEqual({ kind: 'evaluate', signer: 'main' }))
-  test('gap between windows (evalDeadline-margin .. evalDeadline) → wait', () => {
+  test('gap between windows (evalDeadline-margin .. evalDeadline inclusive) → wait', () => {
     expect(act(940n)).toEqual({ kind: 'wait' })
     expect(act(999n)).toEqual({ kind: 'wait' })
+  })
+  test('boundary: exactly evalDeadline → wait (Escrow takeover needs block.timestamp > evalDeadline); +1 is Window B', () => {
+    expect(act(1000n)).toEqual({ kind: 'wait' })
+    expect(act(1000n, { availability: 'bad' })).toEqual({ kind: 'wait' })
+    expect(act(1000n, { assigned: FOREIGN, hasValidReveal: false })).toEqual({ kind: 'wait' })
+    expect(act(1001n)).toEqual({ kind: 'evaluate', signer: 'backup' })
   })
   test('last tick of window A, no reveal → reject NO_VALID_REVEAL/main; 920 → wait', () => {
     expect(act(930n, { hasValidReveal: false })).toEqual({ kind: 'reject', code: 'NO_VALID_REVEAL', signer: 'main' })
@@ -68,8 +74,8 @@ describe('nextAction (§8.3)', () => {
     expect(act(940n)).toEqual({ kind: 'wait' })
   })
   test('settled job → done', () => {
-    expect(act(100n, { state: 3 })).toEqual({ kind: 'done' })
-    expect(act(1500n, { state: 4, availability: 'bad' })).toEqual({ kind: 'done' })
+    expect(act(100n, { state: 4 })).toEqual({ kind: 'done' })
+    expect(act(1500n, { state: 5, availability: 'bad' })).toEqual({ kind: 'done' })
   })
   test('Tachi margin 180', () => {
     expect(nextAction(819n, view(), keys, 180n).kind).toBe('evaluate')

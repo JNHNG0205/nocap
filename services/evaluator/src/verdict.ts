@@ -2,11 +2,11 @@ import { encodeFunctionData, type Hex } from 'viem'
 import { JobState, encodeReason, escrowAbi, reasonCid, reasonHash, type ChainClient, type IpfsClient, type Signer } from '@nocap/shared'
 import type { Store } from './store.js'
 import type { Decision } from './types.js'
-import { readJob } from './watcher.js'
+import { readJobState } from './watcher.js'
 
 /**
  * §8.8. Returns the verdict tx hash, or null when the job was already settled (nothing recorded as ours).
- * 1. Re-read getJob: not UnderEvaluation → store the new state (job leaves openJobs), purge the reveal,
+ * 1. Re-read jobs(): not UnderEvaluation → store the new state (job leaves openJobs), purge the reveal,
  *    and send nothing.
  * 2. Upload reason.json; the returned CID must equal reasonCid(sha256(bytes)), else throw (nothing sent).
  * 3. complete/reject(jobId, reasonHash). If the tx fails and a re-read shows the job settled meanwhile
@@ -28,9 +28,9 @@ export async function sendVerdict(
   const key = { chainId: chain.chainId, escrow: escrow.toLowerCase() as Hex, jobId }
 
   const settled = async () => {
-    const now = await readJob(chain, escrow, jobId)
-    if (now.state === JobState.UnderEvaluation) return false
-    store.upsertJob(now) // observed final state: the job leaves openJobs
+    const { state } = await readJobState(chain, escrow, jobId)
+    if (state === JobState.UnderEvaluation) return false
+    store.setState(key, state) // observed final state: the job leaves openJobs
     store.purgeReveal(key) // settled without (or without a recorded) verdict of ours: plaintext goes anyway
     return true
   }

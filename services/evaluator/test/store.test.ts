@@ -25,8 +25,17 @@ describe('store (§8.7)', () => {
     s.upsertJob(job)
     expect(s.getJob(job)).toEqual({ ...job, availability: 'pending', verdictTx: null })
     s.setAvailability(job, 'ok')
-    s.upsertJob({ ...job, state: 3 })
-    expect(s.getJob(job)).toMatchObject({ state: 3, availability: 'ok' })
+    s.upsertJob({ ...job, state: 4 })
+    expect(s.getJob(job)).toMatchObject({ state: 4, availability: 'ok' })
+  })
+  test('setState changes only the state: the job leaves openJobs, other fields stay', () => {
+    const s = openStore(':memory:')
+    const { job } = makeJob()
+    s.upsertJob(job)
+    s.setAvailability(job, 'ok')
+    s.setState(job, 4)
+    expect(s.getJob(job)).toEqual({ ...job, state: 4, availability: 'ok', verdictTx: null })
+    expect(s.openJobs(job.chainId)).toEqual([])
   })
   test('escrow lookup is case-insensitive', () => {
     const s = openStore(':memory:')
@@ -77,7 +86,7 @@ describe('store (§8.7)', () => {
     const s = openStore(':memory:')
     const a = makeJob().job
     const b = { ...a, jobId: 8n }
-    const c = { ...a, jobId: 9n, state: 3 }
+    const c = { ...a, jobId: 9n, state: 4 }
     const d = { ...a, jobId: 10n, chainId: 1n }
     for (const j of [a, b, c, d]) s.upsertJob(j)
     s.markDecided(b, TX)

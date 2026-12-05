@@ -21,7 +21,9 @@ export function nextAction(
     else if (same(job.assignedEvaluator, keys.backup)) signer = 'backup'
     else return { kind: 'wait' }
     windowEnd = aEnd
-  } else if (now < job.evalDeadline) {
+  } else if (now <= job.evalDeadline) {
+    // Escrow lets a non-assigned evaluator act only when block.timestamp > evalDeadline: Window B starts at +1.
+    // (finalDeadline side: Escrow allows block.timestamp <= finalDeadline; bEnd = finalDeadline - margin is inside it.)
     return { kind: 'wait' }
   } else if (now < bEnd) {
     signer = same(job.assignedEvaluator, keys.main) ? 'backup' : 'main'
