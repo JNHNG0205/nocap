@@ -7,6 +7,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
+    "@tachibtc/tachi-sdk-ts": "^0.3.0",
     "multiformats": "^14.0.8",
     "viem": "^2.58.8"
   },
