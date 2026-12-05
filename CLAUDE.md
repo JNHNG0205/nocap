@@ -70,6 +70,8 @@ Don't guess these APIs. Check current docs first and record what you find:
 - **An evaluator removed from the registry loses its power immediately**, including on jobs already assigned to it.
 - **Escrow storage is slim for Tachi.** `buyerEncKey` and `deliveryCid` are **only in events** (`JobFunded` carries `buyerEncKey`, which TRD 3.4 doesn't list; `JobSubmitted` carries the CID). Read job state with the auto-getter `jobs(id)`, which returns a tuple. There is no `getJob`. Job ids start at 1; `jobCount` is the latest.
 - **Tachi `EvaluatorRegistry` governance is `0x0`**, so the evaluator list is fixed at deployment (TRD 2.1).
+- **Sepolia governance is interim.** The deployer `0xC3944f…2611` governs until C calls `EvaluatorRegistry.handOverGovernance(<Bloxchain account>)`: one call, from the current governance, never again. Until then the deployer EOA alone can add or remove evaluators; that's a known gap in TRD 9.5 ("no single key").
+- **One key is not one address across chains.** Tachi derives EVM addresses from the x-only public key; Ethereum from the full key. They differ for about half of keys (of our mnemonic keys, 2, 3 and 5 differ). Always compute the address per chain: `evmAddressFromPubKey` on Tachi, `privateKeyToAccount` on Ethereum.
 - **Not built yet:** the shorter `confirmDeadline` for audited sellers (TRD 3.5). The spec doesn't say who marks a seller as audited.
 - **Build:** solc 0.8.24, `via_ir`, `evm_version = shanghai`, OpenZeppelin pinned to **v5.4.0**. This matches the official ERC-8004 build exactly (ERC-8004 needs via-IR). Tachi runs Cancun, so shanghai bytecode is fine there. OZ v5.7 uses `mcopy` and won't compile for shanghai.
 
@@ -92,8 +94,9 @@ For multi-step work, write a short plan of `step → verify: check` first.
 Foundry lives in `~/.foundry/bin`, which may not be on a non-interactive shell's PATH. Use `export PATH="$HOME/.foundry/bin:$PATH"` first.
 
 - Contracts: `cd contracts && forge build` / `forge test`. Run `FOUNDRY_PROFILE=deep forge test` (full invariant fuzzing) before any deploy. Dependencies are git submodules in `contracts/lib/`, versions in `foundry.lock`.
-- Deploy to Sepolia: fill `contracts/.env` from `.env.example`, then `forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL --account <keystore> --broadcast`.
+- Deploy to Sepolia (done 2026-12-05, addresses in `deployments/11155111.json`): `forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL --private-key $SEPOLIA_PRIVATE_KEY --broadcast`, with `GOVERNANCE` and `EVALUATORS` set. Verify the source afterwards with `forge verify-contract … --chain sepolia --verifier sourcify` (no API key).
 - Deploy to Tachi: `pnpm --filter @nocap/tachi-deploy fund:tachi` (re-run until it reports a committed VTXO: it creates `TACHI_MNEMONIC` in `contracts/.env`, prints a `tb1q…` address to fund from a public Bitcoin signet faucet, deposits into a Tachi vault, registers the VTXO). Then `forge build` and `deploy:tachi` (`--dry-run` first). Uses only Tachi's public signet endpoint, which allows every Bitcoin RPC method this needs.
+- Sepolia demo (PRD 10): `pnpm --filter @nocap/tachi-deploy demo:sepolia`, against the official ERC-8004 registries. It writes `deployments/11155111-demo.json`.
 - Tachi demo (PRD 9.2): `pnpm --filter @nocap/tachi-deploy demo:tachi`. Re-runnable: it reuses registered agents and hires two new jobs each run. Transactions go to `deployments/1413695561-demo.json`.
 - Addresses for both land in `contracts/deployments/<chainId>.json`. Tachi is `1413695561.json`.
 - TypeScript: `pnpm -r test` (no tests yet).
