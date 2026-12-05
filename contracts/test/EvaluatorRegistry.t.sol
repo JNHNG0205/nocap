@@ -61,6 +61,49 @@ contract EvaluatorRegistryTest is Test {
         reg.add(e1);
     }
 
+    // ---------- one-time governance handover (interim deployer → Bloxchain account) ----------
+
+    function test_handOver_movesGovernanceOnce() public {
+        address bloxchain = makeAddr("bloxchain");
+        vm.expectEmit(address(reg));
+        emit EvaluatorRegistry.GovernanceHandedOver(gov, bloxchain);
+        vm.prank(gov);
+        reg.handOverGovernance(bloxchain);
+        assertEq(reg.governance(), bloxchain);
+
+        vm.prank(bloxchain);
+        reg.add(e3);
+        assertTrue(reg.isApproved(e3));
+    }
+
+    function test_handOver_oldGovernanceLosesPower() public {
+        vm.prank(gov);
+        reg.handOverGovernance(makeAddr("bloxchain"));
+        vm.prank(gov);
+        vm.expectRevert(EvaluatorRegistry.NotGovernance.selector);
+        reg.add(e3);
+    }
+
+    function test_handOver_onlyGovernance() public {
+        vm.expectRevert(EvaluatorRegistry.NotGovernance.selector);
+        reg.handOverGovernance(makeAddr("bloxchain"));
+    }
+
+    function test_handOver_onlyOnce() public {
+        address bloxchain = makeAddr("bloxchain");
+        vm.prank(gov);
+        reg.handOverGovernance(bloxchain);
+        vm.prank(bloxchain);
+        vm.expectRevert(EvaluatorRegistry.AlreadyHandedOver.selector);
+        reg.handOverGovernance(makeAddr("someoneElse"));
+    }
+
+    function test_handOver_rejectsZeroAddress() public {
+        vm.prank(gov);
+        vm.expectRevert(EvaluatorRegistry.ZeroAddress.selector);
+        reg.handOverGovernance(address(0));
+    }
+
     function test_cannotRemoveUnknown() public {
         vm.prank(gov);
         vm.expectRevert(EvaluatorRegistry.NotApproved.selector);

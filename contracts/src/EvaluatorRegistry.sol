@@ -2,19 +2,24 @@
 pragma solidity ^0.8.24;
 
 /// @notice Approved evaluator list (TRD 5.4, 9.3). Writable only by the governance account.
-/// On Sepolia `governance` is the Bloxchain account; on Tachi Signet the list is fixed at deployment (TRD 2.1).
+/// On Sepolia `governance` is the Bloxchain account, reached by one handover from an interim deployer.
+/// On Tachi Signet governance is 0x0, so the list is fixed at deployment (TRD 2.1).
 contract EvaluatorRegistry {
-    address public immutable governance;
+    address public governance;
+    bool public handedOver;
 
     address[] private evaluators;
     mapping(address => uint256) private indexPlusOne;
 
     event EvaluatorAdded(address indexed evaluator);
     event EvaluatorRemoved(address indexed evaluator);
+    event GovernanceHandedOver(address indexed from, address indexed to);
 
     error NotGovernance();
     error AlreadyApproved();
     error NotApproved();
+    error AlreadyHandedOver();
+    error ZeroAddress();
 
     constructor(address governance_, address[] memory initial) {
         governance = governance_;
@@ -39,6 +44,16 @@ contract EvaluatorRegistry {
         evaluators.pop();
         delete indexPlusOne[evaluator];
         emit EvaluatorRemoved(evaluator);
+    }
+
+    /// One-time handover from the interim deployer to the Bloxchain governed account. Never callable again.
+    function handOverGovernance(address next) external {
+        if (msg.sender != governance) revert NotGovernance();
+        if (handedOver) revert AlreadyHandedOver();
+        if (next == address(0)) revert ZeroAddress();
+        handedOver = true;
+        emit GovernanceHandedOver(governance, next);
+        governance = next;
     }
 
     function isApproved(address evaluator) external view returns (bool) {
