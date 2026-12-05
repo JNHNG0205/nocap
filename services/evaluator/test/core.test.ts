@@ -1,0 +1,219 @@
+import { describe, expect, test, vi } from 'vitest'
+import type { Hex } from 'viem'
+import { encodeReason } from '@nocap/shared'
+import { checkReveal } from '../src/core/integrity.js'
+import { checkFormat } from '../src/core/format.js'
+import { evaluate, rejectDecision } from '../src/core/evaluate.js'
+import { LlmUnavailableError } from '../src/errors.js'
+import type { Judge, JudgeResult, Reveal } from '../src/types.js'
+import { AGENT_CONTEXT, DELIVERABLE, EPH_PRIV, REQUEST, makeJob } from './fixture.js'
+
+const EVALUATOR = '0x000000000000000000000000000000000000a11c' as Hex
+const CODE_REF = 'git:0123456789abcdef'
+
+describe('checkReveal (§8.2)', () => {
+  test('valid reveal → ok', () => {
+    const { job, reveal } = makeJob()
+    expect(checkReveal(job, reveal)).toEqual({ ok: true })
+  })
+  test('non-ASCII deliverable (CJK, emoji, U+2028) re-encrypts to the on-chain hash', () => {
+    const { job, reveal } = makeJob('{"tempC":-3,"note":"雪 ❄️ 🌨   ü"}')
+    expect(checkReveal(job, reveal)).toEqual({ ok: true })
+  })
+  test('wrong ephPriv → ciphertext-mismatch', () => {
+    const { job, reveal } = makeJob()
+    expect(checkReveal(job, { ...reveal, ephPriv: ('0x' + '44'.repeat(32)) as Hex })).toEqual({
+      ok: false,
+      reason: 'ciphertext-mismatch',
+    })
+  })
+  test('different deliverable → ciphertext-mismatch', () => {
+    const { job, reveal } = makeJob()
+    expect(checkReveal(job, { ...reveal, deliverable: '{"tempC":22}' })).toEqual({ ok: false, reason: 'ciphertext-mismatch' })
+  })
+  test('wrong request → spec-hash-mismatch', () => {
+    const { job, reveal } = makeJob()
+    expect(checkReveal(job, { ...reveal, request: 'something else' })).toEqual({ ok: false, reason: 'spec-hash-mismatch' })
+  })
+  test('31-byte buyerEncKey → bad-input', () => {
+    const { job, reveal } = makeJob()
+    expect(checkReveal({ ...job, buyerEncKey: ('0x' + 'ab'.repeat(31)) as Hex }, reveal)).toEqual({ ok: false, reason: 'bad-input' })
+  })
+  test('state Completed → bad-input', () => {
+    const { job, reveal } = makeJob(DELIVERABLE, { state: 3 })
+    expect(checkReveal(job, reveal)).toEqual({ ok: false, reason: 'bad-input' })
+  })
+  test.each([
+    ['ephPriv 31 bytes', { ephPriv: '0x' + '11'.repeat(31) }],
+    ['ephPriv 33 bytes', { ephPriv: '0x' + '11'.repeat(33) }],
+    ['ephPriv odd length', { ephPriv: '0x' + '1'.repeat(63) }],
+    ['ephPriv not hex', { ephPriv: '0x' + 'zz'.repeat(32) }],
+    ['ephPriv no 0x', { ephPriv: '11'.repeat(32) }],
+    ['nonce 23 bytes', { nonce: '0x' + '22'.repeat(23) }],
+    ['nonce missing', { nonce: undefined }],
+    ['deliverable missing', { deliverable: undefined }],
+    ['request is a number', { request: 5 }],
+    ['agentContext null', { agentContext: null }],
+  ])('malformed reveal (%s) → bad-input, no throw', (_n, patch) => {
+    const { job, reveal } = makeJob()
+    const bad = { ...reveal, ...patch } as unknown as Reveal
+    expect(() => checkReveal(job, bad)).not.toThrow()
+    expect(checkReveal(job, bad)).toEqual({ ok: false, reason: 'bad-input' })
+  })
+  test('null reveal → bad-input', () => {
+    const { job } = makeJob()
+    expect(checkReveal(job, null as unknown as Reveal)).toEqual({ ok: false, reason: 'bad-input' })
+  })
+})
+
+describe('checkFormat (§3.3, §3.4)', () => {
+  const ctx = (outputSchema: unknown) => JSON.stringify({ capabilities: ['x'], outputSchema })
+  const tempSchema = { type: 'object', properties: { tempC: { type: 'number' } }, required: ['tempC'] }
+
+  test('valid deliverable → ok', () => expect(checkFormat(AGENT_CONTEXT, DELIVERABLE)).toEqual({ ok: true }))
+  test('type error → errors with exactly instancePath, keyword, message (no data)', () => {
+    const r = checkFormat(ctx(tempSchema), '{"tempC":"hot"}')
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.errors).toEqual([{ instancePath: '/tempC', keyword: 'type', message: 'must be number' }])
+    for (const e of r.errors) expect(Object.keys(e).sort()).toEqual(['instancePath', 'keyword', 'message'])
+    expect(JSON.stringify(r)).not.toContain('hot')
+  })
+  test('allErrors: reports every failure', () => {
+    const s = { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } }, required: ['a', 'b'] }
+    const r = checkFormat(ctx(s), '{"a":"x","b":"y"}')
+    expect(r.ok === false && r.errors.length).toBe(2)
+  })
+  test('enum/const messages do not echo the value', () => {
+    const s = { type: 'object', properties: { k: { const: 'expected' } } }
+    const r = checkFormat(ctx(s), '{"k":"SECRET-VALUE"}')
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r)).not.toContain('SECRET-VALUE')
+  })
+  test("'not json' → fail without echoing the deliverable", () => {
+    const r = checkFormat(ctx(tempSchema), 'not json')
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r)).not.toContain('not json')
+  })
+  test('draft 2020-12 keywords (prefixItems) are understood', () => {
+    const s = { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'array', prefixItems: [{ type: 'number' }] }
+    expect(checkFormat(ctx(s), '[1]')).toEqual({ ok: true })
+    expect(checkFormat(ctx(s), '["a"]').ok).toBe(false)
+  })
+  test('uncompilable outputSchema → fail, no throw', () => {
+    const r = checkFormat(ctx({ type: 'nope' }), '{}')
+    expect(r.ok).toBe(false)
+  })
+  test('invalid agent-context → fail, no throw', () => {
+    expect(checkFormat('{"capabilities":[]}', '{}').ok).toBe(false)
+    expect(checkFormat('garbage', '{}').ok).toBe(false)
+  })
+})
+
+const judgeResult = (verdict: JudgeResult['verdict']): JudgeResult => ({
+  verdict,
+  reason: `judged ${verdict}`,
+  raw: `{"verdict":"${verdict}","reason":"judged ${verdict}"}`,
+  model: 'claude-haiku-5-5',
+  promptVersion: ('0x' + 'ab'.repeat(32)) as Hex,
+})
+const spyJudge = (verdict: JudgeResult['verdict']) => vi.fn<Judge>(async () => judgeResult(verdict))
+
+describe('evaluate (§8.4)', () => {
+  test('format fail → reject FORMAT, judge never called', async () => {
+    const { job, reveal } = makeJob('{"tempC":"hot"}')
+    const judge = spyJudge('pass')
+    const d = await evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, judge)
+    expect(judge).not.toHaveBeenCalled()
+    expect(d.outcome).toBe('reject')
+    expect(d.reason.verdict).toBe('reject')
+    expect(d.reason.rejectCode).toBe('FORMAT')
+    expect(d.reason.checks.format).toEqual({
+      ok: false,
+      errors: [{ instancePath: '/tempC', keyword: 'type', message: 'must be number' }],
+    })
+    expect(d.reason.checks.relevance).toBeNull()
+  })
+  test('judge pass → complete, full reason doc', async () => {
+    const { job, reveal } = makeJob()
+    const judge = spyJudge('pass')
+    const d = await evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, judge)
+    expect(judge).toHaveBeenCalledWith(REQUEST, DELIVERABLE)
+    expect(d).toEqual({
+      outcome: 'complete',
+      reason: {
+        version: 'nocap-reason-v1',
+        chainId: '11155111',
+        escrow: job.escrow,
+        jobId: '7',
+        evaluator: EVALUATOR,
+        code: CODE_REF,
+        verdict: 'complete',
+        rejectCode: null,
+        checks: {
+          availability: { ok: true, cid: job.deliveryCid, ciphertextHash: job.ciphertextHash },
+          integrity: { ok: true, specHash: job.specHash, ciphertextHash: job.ciphertextHash },
+          format: { ok: true, errors: [] },
+          relevance: judgeResult('pass'),
+        },
+      },
+    })
+  })
+  test('judge fail → RELEVANCE_FAIL', async () => {
+    const { job, reveal } = makeJob()
+    const d = await evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, spyJudge('fail'))
+    expect([d.outcome, d.reason.rejectCode]).toEqual(['reject', 'RELEVANCE_FAIL'])
+  })
+  test('judge unsure → RELEVANCE_UNSURE', async () => {
+    const { job, reveal } = makeJob()
+    const d = await evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, spyJudge('unsure'))
+    expect([d.outcome, d.reason.rejectCode]).toEqual(['reject', 'RELEVANCE_UNSURE'])
+  })
+  test('judge throws LlmUnavailableError → evaluate rejects with it (no verdict)', async () => {
+    const { job, reveal } = makeJob()
+    const err = new LlmUnavailableError('529 overloaded')
+    const judge = vi.fn<Judge>(async () => {
+      throw err
+    })
+    await expect(evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, judge)).rejects.toBe(err)
+  })
+  test('invalid reveal → throws (never a verdict from a junk reveal)', async () => {
+    const { job, reveal } = makeJob()
+    const judge = spyJudge('pass')
+    await expect(
+      evaluate({ job, reveal: { ...reveal, request: 'tampered' }, evaluator: EVALUATOR, codeRef: CODE_REF }, judge),
+    ).rejects.toThrow(/spec-hash-mismatch/)
+    expect(judge).not.toHaveBeenCalled()
+  })
+  test('reason has no plaintext', async () => {
+    for (const v of ['pass', 'fail', 'unsure'] as const) {
+      const { job, reveal } = makeJob()
+      const d = await evaluate({ job, reveal, evaluator: EVALUATOR, codeRef: CODE_REF }, spyJudge(v))
+      const text = new TextDecoder().decode(encodeReason(d.reason))
+      expect(text).not.toContain(DELIVERABLE)
+      expect(text).not.toContain('東京')
+      expect(text).not.toContain(REQUEST)
+      expect(text).not.toContain(EPH_PRIV.slice(2))
+      expect(text).not.toContain(reveal.nonce.slice(2))
+    }
+  })
+})
+
+describe('rejectDecision', () => {
+  test("'NO_VALID_REVEAL' has integrity, format and relevance all null", () => {
+    const { job } = makeJob()
+    const d = rejectDecision('NO_VALID_REVEAL', { job, evaluator: EVALUATOR, codeRef: CODE_REF })
+    expect(d.outcome).toBe('reject')
+    expect(d.reason.rejectCode).toBe('NO_VALID_REVEAL')
+    expect(d.reason.code).toBe(CODE_REF)
+    expect(d.reason.checks.integrity).toBeNull()
+    expect(d.reason.checks.format).toBeNull()
+    expect(d.reason.checks.relevance).toBeNull()
+    expect(() => encodeReason(d.reason)).not.toThrow()
+  })
+  test("'UNAVAILABLE' marks availability not ok", () => {
+    const { job } = makeJob()
+    const d = rejectDecision('UNAVAILABLE', { job, evaluator: EVALUATOR, codeRef: CODE_REF })
+    expect(d.reason.checks.availability).toEqual({ ok: false, cid: job.deliveryCid, ciphertextHash: job.ciphertextHash })
+  })
+})
