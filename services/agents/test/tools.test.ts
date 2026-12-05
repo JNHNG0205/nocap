@@ -3,11 +3,7 @@ import { after, before, test } from 'node:test'
 import { claimRefund, confirmDelivery, deliver, hireAgent, readJob } from '@nocap/agent-tools'
 import { generateEncryptionKeyPair } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
-import { toFunctionSelector } from 'viem'
 import { setup, usd } from './setup.js'
-
-// The TRD defines no custom errors, so the shared ABI can't name the stub's; match on selectors.
-const err = (name: string) => new RegExp(toFunctionSelector(`${name}()`))
 
 let env: Awaited<ReturnType<typeof setup>>
 before(async () => {
@@ -48,8 +44,8 @@ test('hire → deliver → no confirm → refund after confirmDeadline', async (
   await env.mint(buyer, usd(1))
   const { jobId } = await hireAgent(env.ctx(buyer), { seller: seller.address, request: 'r', agentContext, amount: usd(1), buyerEncPk: keys.publicKey })
   await deliver(env.ctx(seller), { jobId, content: 'x' })
-  await assert.rejects(claimRefund(env.ctx(buyer), { jobId }), err('TooEarly'))
-  await env.anvil.warp(301)
+  await assert.rejects(claimRefund(env.ctx(buyer), { jobId }), /TooEarly/)
+  await env.anvil.warp(601) // A's 600 s confirm window
   await claimRefund(env.ctx(seller), { jobId }) // anyone may call; money still goes to the buyer
   assert.equal((await readJob(env.ctx(buyer), jobId)).state, JobState.Refunded)
   assert.equal(await env.balance(buyer), usd(1))
@@ -64,7 +60,7 @@ test('hire → no delivery → refund after expiry', async () => {
     seller: seller.address, request: 'r', agentContext, amount: usd(1), buyerEncPk: generateEncryptionKeyPair().publicKey, expirySeconds: 60,
   })
   await env.anvil.warp(61)
-  await assert.rejects(deliver(env.ctx(seller), { jobId, content: 'late' }), err('TooLate'))
+  await assert.rejects(deliver(env.ctx(seller), { jobId, content: 'late' }), /DeadlinePassed/)
   await claimRefund(env.ctx(buyer), { jobId })
   assert.equal(await env.balance(buyer), usd(1))
 })

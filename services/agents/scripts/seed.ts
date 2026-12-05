@@ -31,12 +31,12 @@ import { foundry, sepolia } from 'viem/chains'
 import { fetchDelivery, fsIpfs, pinataIpfs, postJobRequest, readJob, type ToolContext } from '@nocap/agent-tools'
 import { CHAIN_IDS, loadAddresses, type Addresses, type Chain } from '@nocap/shared/addresses'
 import { computeSpecHash, generateEncryptionKeyPair, type DisputeReveal } from '@nocap/shared/delivery'
-import { escrowAbi, JobState } from '@nocap/shared/escrow'
+import { escrowAbi, JobState, mockUsdcAbi } from '@nocap/shared/escrow'
+import { deployLocal } from '../src/deploy-local.js'
 import { produceHeadlines, newsAgentContext } from '../src/newsbot.js'
 import { seedSellers } from '../src/seed-sellers.js'
 import { createSeller } from '../src/seller.js'
 import { createStandinEvaluator } from '../src/standin-evaluator.js'
-import { deployStub, stubUsdcAbi } from '../src/stub.js'
 import { produceForecast, WEATHER_API_URL, weatherAgentContext } from '../src/weatherbot.js'
 
 const ENV_FILE = new URL('../.env', import.meta.url)
@@ -51,7 +51,7 @@ const RPC_URL = process.env.RPC_URL ?? (isAnvil ? 'http://127.0.0.1:8545' : fail
 const ANVIL_MNEMONIC = 'test test test test test test test test test test test junk'
 const MNEMONIC = process.env.DEMO_MNEMONIC ?? (isAnvil ? ANVIL_MNEMONIC : fail('DEMO_MNEMONIC is required off Anvil'))
 const HD_OFFSET = process.env.DEMO_MNEMONIC ? 0 : 100
-type Timing = { expirySeconds: number; evaluateWhenSecondsLeft: number; pollMs: number; settleTimeoutSeconds: number; stubWindows?: { confirm: number; evaluation: number; final: number } }
+type Timing = { expirySeconds: number; evaluateWhenSecondsLeft: number; pollMs: number; settleTimeoutSeconds: number }
 const timing = (JSON.parse(readFileSync(new URL('../scenarios/deadlines.json', import.meta.url), 'utf8')) as Record<string, Timing>)[CHAIN] ?? fail(`no timing for ${CHAIN} in scenarios/deadlines.json`)
 const OUTAGE_URL = 'http://127.0.0.1:1/v1/forecast' // induced, labelled outage for scenario 8 (nothing listens on port 1)
 
@@ -110,13 +110,12 @@ for (const w of manifest.wallets) {
 const acct = (id: string) => accounts.get(id) ?? fail(`no account for ${id}`)
 const walletFor = (id: string) => createWalletClient({ account: acct(id), chain, transport: http(RPC_URL) })
 
-// Anvil: fresh stub escrow per run, with the stand-in evaluator as the only approved evaluator.
+// Anvil: fresh deploy of A's contracts per run, with the stand-in evaluator as the only approved evaluator.
 let addresses = preAddresses
 if (isAnvil) {
   const deployer = privateKeyToAccount(toHex(mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex: 0 }).getHdKey().privateKey!), { nonceManager })
-  const deployed = await deployStub(createWalletClient({ account: deployer, chain, transport: http(RPC_URL) }), client, [acct('evaluator-standin').address], timing.stubWindows ?? fail('deadlines.json: anvil.stubWindows missing'))
-  addresses = { chainId: chain.id, ...deployed }
-  // Addresses go to the run file only; config/addresses.anvil.json belongs to deploy:anvil.
+  const { escrow, usdc } = await deployLocal(createWalletClient({ account: deployer, chain, transport: http(RPC_URL) }), client, [acct('evaluator-standin').address])
+  addresses = { chainId: chain.id, escrow, usdc } // recorded in the run file only
 } else {
   // TODO(C): the evaluator's intake for dispute reveals (scenarios 6, 7, 8 settle through it).
   fail(`${CHAIN}: not wired yet. Needs C's evaluator intake (EVALUATOR_URL).`)
@@ -257,7 +256,7 @@ for (const s of manifest.steps) {
   if (s.do === 'gas') continue
   if (s.do === 'mint') {
     log(`mint ${s.usd} → ${s.to}`)
-    await send(s.to!, { address: addresses.usdc, abi: stubUsdcAbi, functionName: 'mint', args: [acct(s.to!).address, usd(s.usd!)] } as never)
+    await send(s.to!, { address: addresses.usdc, abi: mockUsdcAbi, functionName: 'mint', args: [acct(s.to!).address, usd(s.usd!)] } as never)
   }
   if (s.do === 'transfer') {
     log(`transfer ${s.usd} ${s.from} → ${s.to}`)

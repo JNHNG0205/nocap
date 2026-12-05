@@ -14,11 +14,8 @@
     "typescript": "^5.9.3"
   },
   "scripts": {
-    "build:stub": "cd stub-escrow && forge build",
-    "test:stub": "cd stub-escrow && forge test",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc",
-    "deploy:anvil": "tsx scripts/deploy-anvil.ts",
     "seed": "tsx scripts/seed.ts"
   }
 }

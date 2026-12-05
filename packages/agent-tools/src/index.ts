@@ -64,7 +64,7 @@ const SUBMITTED = toEventSelector(getAbiItem({ abi: escrowAbi, name: 'JobSubmitt
  * pinned to one block so they agree. Job ids start at 1; an unknown id reads as state None.
  */
 export async function readJob(ctx: ReadCtx, jobId: bigint): Promise<Job> {
-  const blockNumber = await ctx.client.getBlockNumber()
+  const blockNumber = await ctx.client.getBlockNumber({ cacheTime: 0 }) // viem caches it otherwise
   const [t, raw] = await Promise.all([
     ctx.client.readContract({ address: ctx.addresses.escrow, abi: escrowAbi, functionName: 'jobs', args: [jobId], blockNumber }),
     ctx.client.request({

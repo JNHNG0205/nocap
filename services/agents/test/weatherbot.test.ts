@@ -70,7 +70,7 @@ test('buyer never confirms: the watcher requests evaluation before confirmDeadli
   await bot.watchOnce() // ...and doesn't confirm. Plenty of time left: nothing happens yet.
   assert.equal((await readJob(env.ctx(buyer), jobId)).state, JobState.Submitted)
 
-  await env.anvil.warp(200) // 300s window: ~100s left, inside the 120s margin
+  await env.anvil.warp(500) // 600 s window: ~100 s left, inside the 120 s margin
   await bot.watchOnce()
   const job = await readJob(env.ctx(buyer), jobId)
   assert.equal(job.state, JobState.UnderEvaluation)
