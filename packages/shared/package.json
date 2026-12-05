@@ -16,6 +16,8 @@
   },
   "exports": {
     "./delivery": "./src/delivery/index.ts",
+    "./escrow": "./src/escrow/abi.ts",
+    "./addresses": "./src/escrow/addresses.ts",
     "./test-vectors/delivery-v1.json": "./test-vectors/delivery-v1.json"
   },
   "scripts": {
