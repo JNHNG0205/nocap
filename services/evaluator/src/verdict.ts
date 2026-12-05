@@ -6,7 +6,8 @@ import { readJob } from './watcher.js'
 
 /**
  * §8.8. Returns the verdict tx hash, or null when the job was already settled (nothing recorded as ours).
- * 1. Re-read getJob: not UnderEvaluation → store the new state (job leaves openJobs) and send nothing.
+ * 1. Re-read getJob: not UnderEvaluation → store the new state (job leaves openJobs), purge the reveal,
+ *    and send nothing.
  * 2. Upload reason.json; the returned CID must equal reasonCid(sha256(bytes)), else throw (nothing sent).
  * 3. complete/reject(jobId, reasonHash). If the tx fails and a re-read shows the job settled meanwhile
  *    (the other key won the race), that is also null, not an error.
@@ -29,7 +30,8 @@ export async function sendVerdict(
   const settled = async () => {
     const now = await readJob(chain, escrow, jobId)
     if (now.state === JobState.UnderEvaluation) return false
-    store.upsertJob(now)
+    store.upsertJob(now) // observed final state: the job leaves openJobs
+    store.purgeReveal(key) // settled without (or without a recorded) verdict of ours: plaintext goes anyway
     return true
   }
   if (await settled()) return null

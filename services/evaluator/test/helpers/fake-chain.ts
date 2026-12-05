@@ -32,6 +32,10 @@ export class FakeChain implements ChainClient {
   logQueries: { fromBlock: bigint; toBlock: bigint }[] = []
   /** Runs inside `send` before the state check: lets a test settle the job "concurrently". */
   onSend?: (jobId: bigint) => void
+  /** Every send reverts with the job left UnderEvaluation (a persistent revert). */
+  revertAll = false
+  /** Number of getJob reads. */
+  calls = 0
   private nonce = 0
 
   constructor(opts: { chainId: bigint; escrow: Hex; name?: 'sepolia' | 'tachi-signet'; addressOf?: (s: Signer) => Hex }) {
@@ -81,6 +85,7 @@ export class FakeChain implements ChainClient {
     if (to.toLowerCase() !== this.escrow.toLowerCase()) throw new Error('fake: unknown contract')
     const { functionName, args } = decodeFunctionData({ abi: escrowAbi, data })
     if (functionName !== 'getJob') throw new Error(`fake: ${functionName} is not a view`)
+    this.calls++
     const j = this.jobs.get(args[0])
     const empty = { buyer: ZERO, seller: ZERO, evaluator: ZERO, amount: 0n, specHash: ('0x' + '00'.repeat(32)) as Hex,
       buyerEncKey: '0x' as Hex, deliveryCid: '', ciphertextHash: ('0x' + '00'.repeat(32)) as Hex, expiry: 0n,
@@ -93,7 +98,7 @@ export class FakeChain implements ChainClient {
     const [jobId, reasonHash] = args
     this.onSend?.(jobId)
     const j = this.jobs.get(jobId)
-    const ok = !!j && j.state === JobState.UnderEvaluation
+    const ok = !!j && j.state === JobState.UnderEvaluation && !this.revertAll
     this.block += 1n
     const receipt: Receipt = { txHash: keccak256(toHex(`tx-${this.chainId}-${this.nonce++}`)), status: ok ? 'success' : 'reverted', blockNumber: this.block }
     this.sends.push({ to, fn: functionName, jobId, reasonHash, from: this.addressOf(signer), ok })

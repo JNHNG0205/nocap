@@ -58,6 +58,21 @@ describe('store (§8.7)', () => {
     raw.close()
     expect(row).toEqual({ deliverable: null, eph_priv: null, request: null })
   })
+  test('purgeReveal purges plaintext without a verdict tx; a new reveal is not stored afterwards', () => {
+    const path = tmpDb()
+    const s = openStore(path)
+    const { job, reveal } = makeJob()
+    s.upsertJob(job)
+    s.putReveal(job, reveal)
+    s.purgeReveal(job)
+    expect(s.getJob(job)?.verdictTx).toBeNull()
+    expect(s.getReveal(job)).toBeNull()
+    expect(s.putReveal(job, reveal)).toBe(false)
+    const raw = new DatabaseSync(path)
+    const row = raw.prepare('SELECT deliverable, eph_priv, request FROM reveals').get()
+    raw.close()
+    expect(row).toEqual({ deliverable: null, eph_priv: null, request: null })
+  })
   test('openJobs: only UnderEvaluation, undecided, on that chain', () => {
     const s = openStore(':memory:')
     const a = makeJob().job
