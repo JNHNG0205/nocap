@@ -71,13 +71,29 @@ describe('checkFormat (§3.3, §3.4)', () => {
   const tempSchema = { type: 'object', properties: { tempC: { type: 'number' } }, required: ['tempC'] }
 
   test('valid deliverable → ok', () => expect(checkFormat(AGENT_CONTEXT, DELIVERABLE)).toEqual({ ok: true }))
-  test('type error → errors with exactly instancePath, keyword, message (no data)', () => {
+  test('type error → errors with exactly schemaPath, keyword, message (no data)', () => {
     const r = checkFormat(ctx(tempSchema), '{"tempC":"hot"}')
     expect(r.ok).toBe(false)
     if (r.ok) return
-    expect(r.errors).toEqual([{ instancePath: '/tempC', keyword: 'type', message: 'must be number' }])
-    for (const e of r.errors) expect(Object.keys(e).sort()).toEqual(['instancePath', 'keyword', 'message'])
+    expect(r.errors).toEqual([{ schemaPath: '#/properties/tempC/type', keyword: 'type', message: 'must be number' }])
+    for (const e of r.errors) expect(Object.keys(e).sort()).toEqual(['keyword', 'message', 'schemaPath'])
     expect(JSON.stringify(r)).not.toContain('hot')
+  })
+  test('buyer-only deliverable key names never appear in errors (additionalProperties, propertyNames, patternProperties)', () => {
+    const key = 'alice@secret.com'
+    for (const schema of [
+      { type: 'object', properties: { a: { type: 'number' } }, additionalProperties: false },
+      { type: 'object', propertyNames: { pattern: '^[a-z]+$' } },
+      { type: 'object', unevaluatedProperties: false },
+      { type: 'object', patternProperties: { '^x': { type: 'number' } }, additionalProperties: { type: 'number' } },
+    ]) {
+      const r = checkFormat(ctx(schema), JSON.stringify({ [key]: 'v' }))
+      expect(r.ok).toBe(false)
+      const out = JSON.stringify(r)
+      expect(out).not.toContain('alice')
+      expect(out).not.toContain('secret')
+      expect(out).not.toContain('instancePath')
+    }
   })
   test('allErrors: reports every failure', () => {
     const s = { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } }, required: ['a', 'b'] }
@@ -104,7 +120,7 @@ describe('checkFormat (§3.3, §3.4)', () => {
     const s = { type: 'object', properties: { to: { type: 'string', format: 'email' } }, required: ['to'] }
     expect(checkFormat(ctx(s), '{"to":"a@example.com"}')).toEqual({ ok: true })
     const r = checkFormat(ctx(s), '{"to":"not-an-email"}')
-    expect(r).toEqual({ ok: false, errors: [{ instancePath: '/to', keyword: 'format', message: 'must match format "email"' }] })
+    expect(r).toEqual({ ok: false, errors: [{ schemaPath: '#/properties/to/format', keyword: 'format', message: 'must match format "email"' }] })
   })
   test('format "date-time" compiles and validates', () => {
     const s = { type: 'string', format: 'date-time' }
@@ -146,7 +162,7 @@ describe('evaluate (§8.4)', () => {
     expect(d.reason.rejectCode).toBe('FORMAT')
     expect(d.reason.checks.format).toEqual({
       ok: false,
-      errors: [{ instancePath: '/tempC', keyword: 'type', message: 'must be number' }],
+      errors: [{ schemaPath: '#/properties/tempC/type', keyword: 'type', message: 'must be number' }],
     })
     expect(d.reason.checks.relevance).toBeNull()
   })

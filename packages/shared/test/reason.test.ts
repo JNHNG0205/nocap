@@ -21,7 +21,7 @@ function sampleDoc(): ReasonDoc {
     checks: {
       availability: { ok: true, cid: 'bafyx', ciphertextHash: h32('c') },
       integrity: { ok: true, specHash: h32('d'), ciphertextHash: h32('c') },
-      format: { ok: false, errors: [{ instancePath: '/tempC', keyword: 'type', message: 'must be "number" é' }] },
+      format: { ok: false, errors: [{ schemaPath: '#/properties/tempC/type', keyword: 'type', message: 'must be "number" é' }] },
       relevance: null,
     },
   }

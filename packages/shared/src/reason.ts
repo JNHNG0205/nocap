@@ -19,7 +19,7 @@ export type ReasonDoc = {
   checks: {
     availability: { ok: boolean; cid: string; ciphertextHash: Hex }
     integrity: { ok: boolean; specHash: Hex; ciphertextHash: Hex } | null
-    format: { ok: boolean; errors: { instancePath: string; keyword: string; message: string }[] } | null
+    format: { ok: boolean; errors: { schemaPath: string; keyword: string; message: string }[] } | null
     relevance: { verdict: 'pass' | 'fail' | 'unsure'; reason: string; model: string; promptVersion: Hex; raw: string } | null
   }
 }

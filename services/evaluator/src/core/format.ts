@@ -6,11 +6,15 @@ const addFormats = ajvFormats.default
 import { parseAgentContext } from '@nocap/shared'
 import type { FormatCheck, FormatError } from '../types.js'
 
-const fail = (keyword: string, message: string): FormatCheck => ({ ok: false, errors: [{ instancePath: '', keyword, message }] })
+/** Ajv message text for these may name a deliverable key (e.g. propertyNames: "property name 'x' is invalid"). */
+const INSTANCE_KEY_KEYWORDS = new Set(['propertyNames', 'additionalProperties', 'unevaluatedProperties', 'patternProperties', 'dependencies', 'dependentRequired'])
+
+const fail = (keyword: string, message: string): FormatCheck => ({ ok: false, errors: [{ schemaPath: '', keyword, message }] })
 
 /**
- * §3.3/§3.4. Deterministic code, not LLM. Errors keep only instancePath, keyword and message;
- * Ajv's `data`/`params`/`schema` are dropped, and parse errors use fixed messages, so no plaintext leaks.
+ * §3.3/§3.4. Deterministic code, not LLM. Errors keep only schemaPath (the failing rule in the seller's public schema), keyword and message.
+ * instancePath is dropped because it names buyer-only deliverable keys; Ajv's `data`/`params`/`schema` are dropped too.
+ * Parse errors use fixed messages. Ajv's own message is kept except for keywords whose text can embed an instance key.
  */
 export function checkFormat(agentContextRaw: string, deliverable: string): FormatCheck {
   let validate
@@ -32,9 +36,9 @@ export function checkFormat(agentContextRaw: string, deliverable: string): Forma
   }
   if (validate(data)) return { ok: true }
   const errors: FormatError[] = (validate.errors ?? []).map((e) => ({
-    instancePath: e.instancePath,
+    schemaPath: e.schemaPath,
     keyword: e.keyword,
-    message: e.message ?? '',
+    message: INSTANCE_KEY_KEYWORDS.has(e.keyword) ? `${e.keyword} rule failed` : (e.message ?? ''),
   }))
   return { ok: false, errors }
 }

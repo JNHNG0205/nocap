@@ -16,7 +16,7 @@ export type JobView = JobKey & {
 }
 export type Reveal = { request: string; agentContext: string; deliverable: string; ephPriv: Hex; nonce: Hex }
 export type RevealCheck = { ok: true } | { ok: false; reason: 'bad-input' | 'spec-hash-mismatch' | 'ciphertext-mismatch' }
-export type FormatError = { instancePath: string; keyword: string; message: string }
+export type FormatError = { schemaPath: string; keyword: string; message: string }
 export type FormatCheck = { ok: true } | { ok: false; errors: FormatError[] }
 export type JudgeResult = { verdict: 'pass' | 'fail' | 'unsure'; reason: string; raw: string; model: string; promptVersion: Hex }
 /** Throws LlmUnavailableError on outage. */
