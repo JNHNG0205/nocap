@@ -4,3 +4,5 @@ test = "test"
 script = "script"
 out = "out"
 libs = ["lib"]
+solc = "0.8.30"
+evm_version = "cancun"
