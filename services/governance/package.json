@@ -1,0 +1,19 @@
+{
+  "name": "@nocap/governance",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@bloxchain/contracts": "^2.0.0",
+    "@bloxchain/sdk": "^2.0.2",
+    "@nocap/shared": "workspace:*",
+    "viem": "^2.58.8"
+  },
+  "exports": {
+    ".": "./src/permissions.ts",
+    "./selectors": "./src/selectors.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}
