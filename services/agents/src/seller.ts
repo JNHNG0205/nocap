@@ -24,7 +24,7 @@ export type SellerConfig = {
   stateFile: string
   /** The watcher requests evaluation once this many seconds or fewer are left before confirmDeadline. */
   evaluateWhenSecondsLeft: number
-  /** Hands the reveal to the evaluator after requestEvaluation (TRD 4.2). TODO(C): the evaluator's intake. */
+  /** Hands the reveal to the evaluator after requestEvaluation (TRD 4.2): postReveal, or the Anvil stand-in. */
   sendReveal: (reveal: DisputeReveal) => Promise<void>
   log?: (msg: string) => void
 }
@@ -83,9 +83,14 @@ export function createSeller(cfg: SellerConfig) {
       }
       if (job.state === JobState.UnderEvaluation && d.status === 'evaluation-requested') {
         const { cid: _cid, status: _status, ...reveal } = d
-        await cfg.sendReveal({ jobId, ...reveal })
-        d.status = 'revealed' // sent once; a failed send is retried on the next pass
-        save(s)
+        try {
+          await cfg.sendReveal({ jobId, ...reveal })
+          d.status = 'revealed' // sent once
+          save(s)
+        } catch (e) {
+          // Retried next pass. Don't throw: later jobs may still need requestEvaluation before their deadline.
+          log(`job ${id}: reveal not delivered, retrying: ${e instanceof Error ? e.message : e}`)
+        }
       }
       if (job.state >= JobState.Completed) {
         d.status = 'settled'
@@ -138,4 +143,27 @@ export function createSeller(cfg: SellerConfig) {
   }
 
   return { handleRequest, watchOnce, listen, startWatcher }
+}
+
+/**
+ * sendReveal for C's evaluator: POST <evaluatorUrl>/reveal with the DisputeReveal as JSON, jobId as a
+ * decimal string (proposal in docs/handoff-D.md; TRD 4.2 leaves the transport open). The reveal holds
+ * the ephemeral key that decrypts the delivery, so only HTTPS, or plain HTTP to this machine.
+ * Throws on a non-2xx reply; the watcher retries on its next pass.
+ */
+export function postReveal(evaluatorUrl: string) {
+  const base = new URL(evaluatorUrl.replace(/\/+$/, '') + '/')
+  if (base.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname)) {
+    throw new Error(`EVALUATOR_URL must be https (the reveal is secret): ${evaluatorUrl}`)
+  }
+  const url = new URL('reveal', base).toString()
+  return async (reveal: DisputeReveal) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...reveal, jobId: reveal.jobId.toString() }),
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!res.ok) throw new Error(`evaluator refused the reveal for job ${reveal.jobId}: HTTP ${res.status} ${await res.text().catch(() => '')}`)
+  }
 }

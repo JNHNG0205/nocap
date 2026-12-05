@@ -1,13 +1,15 @@
 # Sepolia seeding checklist (D)
 
-Not started. `pnpm --filter @nocap/agents seed` with `CHAIN=sepolia` stops on purpose until every item below
-is done. Anvil runs the same script against A's real contracts today (100 WeatherBot jobs, $100 claimed).
+Not started. D's side is wired: `CHAIN=sepolia pnpm --filter @nocap/agents seed` refuses to start without
+`RPC_URL`, `DEMO_MNEMONIC`, `PINATA_JWT`, `PINATA_GATEWAY` and `EVALUATOR_URL`. Don't set them until every
+item below is done. Anvil runs the same script against A's real contracts today (100 WeatherBot jobs, $100 claimed).
 
 ## 1. C's evaluator live, with an approved key
 
-- [ ] **Intake endpoint.** Sellers hand over the dispute reveal after `requestEvaluation` (TRD 4.2). Seeding
-      calls `sendReveal`, which is still `TODO(C)` in `scripts/seed.ts`. Proposal in `docs/handoff-D.md`:
-      `POST /reveal` with the `DisputeReveal` JSON, `jobId` as a decimal string. Set `EVALUATOR_URL`.
+- [ ] **Intake endpoint (C).** After `requestEvaluation`, sellers `POST <EVALUATOR_URL>/reveal` with the
+      `DisputeReveal` JSON, `jobId` as a decimal string (`postReveal` in `services/agents/src/seller.ts`; TRD 4.2
+      leaves the transport open). HTTPS only: the reveal decrypts the delivery. A non-2xx reply is retried on
+      the next watcher pass, so C should reply 2xx only once the reveal is stored.
 - [ ] **Key approved in A's `EvaluatorRegistry`** (`0xB5B576E274951eC482254b32f3Fe7AF70614a222`). Until the
       Bloxchain handover, only the interim governance `0xC3944f…2611` (A) can `add` it; after it, only C's
       governed account (TRD 9.3).

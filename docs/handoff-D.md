@@ -71,8 +71,10 @@ Take `buyerEncKey` (from `JobFunded`), `chainId`, `escrow` and `jobId` from the 
   `reencryptForVerification(reveal, buyerEncKey, { chainId, escrow, jobId }).ciphertextHash == ciphertextHash`;
   reject if either differs. Take `buyerEncKey` (`JobFunded` event), `chainId`, `escrow`, `jobId` from the chain, never from the reveal.
 - Test vectors: `packages/shared/test-vectors/delivery-v1.json` (read as UTF-8).
-- Open: how does the seller send you the reveal? TRD 4.2 doesn't say. Suggestion: `POST /reveal` with the
-  `DisputeReveal` JSON, `jobId` as a decimal string.
+- **Reveal intake (built on D's side, please confirm).** TRD 4.2 doesn't fix the transport. Sellers now
+  `POST <EVALUATOR_URL>/reveal` with the `DisputeReveal` JSON, `jobId` as a decimal string, over HTTPS only
+  (`postReveal` in `services/agents/src/seller.ts`). Reply 2xx only once the reveal is stored: anything else is
+  retried on the next watcher pass. If you want another shape, tell D; it's one function.
 - **Takeovers (needed for Sepolia seeding).** Your evaluator must decide jobs assigned to other evaluators once
   their `evalDeadline` has passed: from `block.timestamp > evalDeadline` up to `finalDeadline` (600 s each on
   Sepolia), any approved evaluator that isn't the buyer or seller may call `complete` / `reject`. Sellers send

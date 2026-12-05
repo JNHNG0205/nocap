@@ -143,3 +143,41 @@ test('Sepolia timing (A\'s 600 s confirm window, 12 s blocks): buyers get their 
   assert.ok(requestedAt - submittedAt >= BigInt(600 - sepolia.evaluateWhenSecondsLeft), 'buyer had its share of the window')
   assert.ok(confirmDeadline - requestedAt >= BigInt(sepolia.evaluateWhenSecondsLeft - 2 * sepolia.blockSeconds), 'requested well before confirmDeadline')
 })
+
+test('evaluator down: a failed reveal is retried and does not block another job\'s requestEvaluation', async () => {
+  let evaluatorUp = false
+  const reveals: DisputeReveal[] = []
+  const bot = createSeller({
+    name: 'WeatherBot',
+    ctx: env.ctx(env.anvil.account(2)),
+    agentContext: weatherAgentContext,
+    price: usd(1),
+    produce: (req) => produceForecast(req, apiUrl),
+    stateFile: join(mkdtempSync(join(tmpdir(), 'nocap-wb-')), 'weatherbot.json'),
+    evaluateWhenSecondsLeft: 120,
+    sendReveal: async (r) => {
+      if (!evaluatorUp) throw new Error('evaluator down')
+      reveals.push(r)
+    },
+    log: () => {},
+  })
+  const server = await bot.listen(0)
+  servers.push(server)
+  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  const buyer = env.anvil.account(6)
+  await env.mint(buyer, usd(2))
+  const hire = () => hireAgent(env.ctx(buyer), {
+    seller: env.anvil.account(2).address, request, agentContext: weatherAgentContext, amount: usd(1), buyerEncPk: generateEncryptionKeyPair().publicKey, endpoint,
+  })
+  const first = (await hire()).jobId
+  await env.anvil.warp(500)
+  await bot.watchOnce() // first: evaluation requested
+  const second = (await hire()).jobId
+  await env.anvil.warp(500)
+  await bot.watchOnce() // first: reveal fails; second must still be requested
+  assert.equal((await readJob(env.ctx(buyer), second)).state, JobState.UnderEvaluation)
+  assert.equal(reveals.length, 0)
+  evaluatorUp = true
+  await bot.watchOnce()
+  assert.deepEqual(reveals.map((r) => r.jobId).sort(), [first, second].sort())
+})

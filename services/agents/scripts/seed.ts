@@ -35,7 +35,7 @@ import { escrowAbi, JobState, mockUsdcAbi } from '@nocap/shared/escrow'
 import { deployLocal } from '../src/deploy-local.js'
 import { produceHeadlines, newsAgentContext } from '../src/newsbot.js'
 import { seedSellers } from '../src/seed-sellers.js'
-import { createSeller } from '../src/seller.js'
+import { createSeller, postReveal } from '../src/seller.js'
 import { createStandinEvaluator } from '../src/standin-evaluator.js'
 import { produceForecast, WEATHER_API_URL, weatherAgentContext } from '../src/weatherbot.js'
 
@@ -45,11 +45,11 @@ if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE)
 const CHAIN = (process.env.CHAIN ?? 'anvil') as Chain
 if (!(CHAIN in CHAIN_IDS)) fail(`CHAIN must be anvil or sepolia, not ${CHAIN}`) // Tachi: A's contracts/tachi demo covers TRD 12.2
 const isAnvil = CHAIN === 'anvil'
-const RPC_URL = process.env.RPC_URL ?? (isAnvil ? 'http://127.0.0.1:8545' : fail('RPC_URL is required off Anvil'))
+const RPC_URL = process.env.RPC_URL || (isAnvil ? 'http://127.0.0.1:8545' : fail('RPC_URL is required off Anvil'))
 // On Anvil, stable wallets come from Anvil's public mnemonic at index 100+ (not pre-funded),
 // so the faucet is their only gas source, as on Sepolia.
 const ANVIL_MNEMONIC = 'test test test test test test test test test test test junk'
-const MNEMONIC = process.env.DEMO_MNEMONIC ?? (isAnvil ? ANVIL_MNEMONIC : fail('DEMO_MNEMONIC is required off Anvil'))
+const MNEMONIC = process.env.DEMO_MNEMONIC || (isAnvil ? ANVIL_MNEMONIC : fail('DEMO_MNEMONIC is required off Anvil'))
 const HD_OFFSET = process.env.DEMO_MNEMONIC ? 0 : 100
 type Timing = { blockSeconds?: number; expirySeconds: number; evaluateWhenSecondsLeft: number; pollMs: number; settleTimeoutSeconds: number }
 const timing = (JSON.parse(readFileSync(new URL('../scenarios/deadlines.json', import.meta.url), 'utf8')) as Record<string, Timing>)[CHAIN] ?? fail(`no timing for ${CHAIN} in scenarios/deadlines.json`)
@@ -58,6 +58,7 @@ const OUTAGE_URL = 'http://127.0.0.1:1/v1/forecast' // induced, labelled outage 
 function fail(msg: string): never {
   throw new Error(msg)
 }
+const requireEnv = (name: string) => process.env[name] || fail(`${name} is required off Anvil (services/agents/.env)`)
 
 // ---------- manifest ----------
 
@@ -116,9 +117,6 @@ if (isAnvil) {
   const deployer = privateKeyToAccount(toHex(mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex: 0 }).getHdKey().privateKey!), { nonceManager })
   const { escrow, usdc } = await deployLocal(createWalletClient({ account: deployer, chain, transport: http(RPC_URL) }), client, [acct('evaluator-standin').address])
   addresses = { chainId: chain.id, escrow, usdc } // recorded in the run file only
-} else {
-  // TODO(C): the evaluator's intake for dispute reveals (scenarios 6, 7, 8 settle through it).
-  fail(`${CHAIN}: not wired yet. Needs C's evaluator intake (EVALUATOR_URL).`)
 }
 
 // TRD 3.3: a seller must call requestEvaluation by confirmDeadline, and A's confirm window is fixed at
@@ -134,7 +132,7 @@ const runDir = new URL(`../.state/${CHAIN}-${addresses.escrow}/`, import.meta.ur
 mkdirSync(runDir, { recursive: true })
 const ipfs = isAnvil
   ? fsIpfs(fileURLToPath(new URL('ipfs/', runDir)))
-  : pinataIpfs({ jwt: process.env.PINATA_JWT ?? fail('PINATA_JWT is required off Anvil'), gateway: process.env.PINATA_GATEWAY ?? fail('PINATA_GATEWAY is required off Anvil') })
+  : pinataIpfs({ jwt: requireEnv('PINATA_JWT'), gateway: requireEnv('PINATA_GATEWAY') })
 const ctx = (id: string): ToolContext => ({ client, wallet: walletFor(id), addresses, ipfs })
 const encKeys = new Map<string, ReturnType<typeof generateEncryptionKeyPair>>()
 const encKey = (id: string) => encKeys.get(id) ?? encKeys.set(id, generateEncryptionKeyPair()).get(id)!
@@ -143,8 +141,8 @@ const log = (m: string) => console.log(m)
 // ---------- sellers ----------
 
 let weatherApi = WEATHER_API_URL
-const standin = isAnvil ? createStandinEvaluator(ctx('evaluator-standin'), log) : null
-const sendReveal = async (r: DisputeReveal) => (standin ? standin(r) : fail('TODO(C): evaluator intake'))
+// Anvil: the stand-in decides. Sepolia: C's evaluator (docs/sepolia-seeding-checklist.md).
+const sendReveal: (r: DisputeReveal) => Promise<void> = isAnvil ? createStandinEvaluator(ctx('evaluator-standin'), log) : postReveal(requireEnv('EVALUATOR_URL'))
 const sellerDefs: Record<string, { agentContext: string; produce: (r: string) => Promise<string> }> = {
   weatherbot: { agentContext: weatherAgentContext, produce: (r) => produceForecast(r, weatherApi) },
   newsbot: { agentContext: newsAgentContext, produce: (r) => produceHeadlines(r) },
