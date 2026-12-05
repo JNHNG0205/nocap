@@ -56,6 +56,13 @@ Take `buyerEncKey` (from `JobFunded`), `chainId`, `escrow` and `jobId` from the 
   USDC source, expected label and dollar amount, plus the ordered steps. `expected` is the PRD 7 statement.
   Stable wallets (faucet, sim-exchange, sellers, seed sellers) have fixed addresses from one mnemonic;
   I will send you the addresses for the hub list and seed list.
+- **Index `eth_getLogs` in block chunks.** Don't rely on a provider that accepts the whole range from A's
+  `startBlock` (Sepolia 12275646, in `contracts/deployments/11155111.json`) to the head in one call: many cap the
+  block range or the result count, and the range grows by about 7,200 blocks a day. Scan
+  `[startBlock, endBlock]` in fixed windows (2,000 blocks, the same as Tachi's `tachi_evmLogs` cap, works on
+  both chains), halve a window and retry when the provider refuses it, and keep the last block indexed in
+  SQLite so reruns resume. For invariant 3: fix `endBlock` as an input recorded in the statement (not
+  `latest`), and order events by `(blockNumber, logIndex)`, so chunk size and provider never change the bytes.
 
 ## For C (evaluator)
 
