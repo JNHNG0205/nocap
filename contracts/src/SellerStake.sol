@@ -4,8 +4,9 @@ pragma solidity 0.8.30;
 import {Governed} from "./governance/Governed.sol";
 import {IBurnableERC20} from "./interfaces/IBurnableERC20.sol";
 
-/// @notice Seller stake with two-step withdrawal (spec §6.2). Challenge/slash lands in Task 9.
-/// Stake funds only go back to the seller (withdraw) or, later, through governed slash.
+/// @notice Seller stake with two-step withdrawal, link challenges and governed slash (spec §6.2).
+/// Stake funds only go back to the seller (withdraw) or out through executeSlash (onlyGovernance):
+/// challengerShareBps to the challenger, the rest burned. Bonds go to the challenger (slash) or the seller (expiry).
 contract SellerStake is Governed {
     enum ChallengeStatus { None, Open, Executed, Expired }
 
@@ -41,6 +42,26 @@ contract SellerStake is Governed {
     event Staked(address indexed seller, uint256 amount, uint256 newStake);
     event WithdrawRequested(address indexed seller, uint256 amount, uint64 readyAt);
     event Withdrawn(address indexed seller, uint256 paid);
+    event LinkSubmitted(
+        uint256 indexed id,
+        address indexed seller,
+        address buyer,
+        address indexed challenger,
+        uint256 fakeAmount,
+        string evidenceCid,
+        uint64 expiresAt
+    );
+    event SlashDisputed(uint256 indexed id, address indexed seller, string evidenceCid);
+    event SlashExecuted(
+        uint256 indexed id,
+        address indexed seller,
+        address buyer,
+        address indexed challenger,
+        uint256 slashed,
+        uint256 reward,
+        uint256 burned
+    );
+    event ChallengeExpired(uint256 indexed id, address indexed seller, uint256 bond);
 
     error BadParams();
     error ZeroAmount();
@@ -49,6 +70,13 @@ contract SellerStake is Governed {
     error WithdrawNotReady(uint64 readyAt);
     error OpenChallenges(uint256 count);
     error TransferFailed();
+    error NoStake();
+    error EmptyEvidence();
+    error NotChallengeSeller();
+    error ChallengeNotOpen();
+    error ChallengeIsExpired();
+    error ChallengeNotExpired();
+    error AmountExceedsCap(uint256 amount, uint256 cap);
 
     constructor(
         IBurnableERC20 token_,
@@ -97,5 +125,65 @@ contract SellerStake is Governed {
         stakeOf[msg.sender] = staked - paid;
         if (!token.transfer(msg.sender, paid)) revert TransferFailed();
         emit Withdrawn(msg.sender, paid);
+    }
+
+    function submitLink(address seller, address buyer, string calldata evidenceCid, uint256 fakeAmount)
+        external
+        returns (uint256 id)
+    {
+        if (stakeOf[seller] == 0) revert NoStake();
+        if (bytes(evidenceCid).length == 0) revert EmptyEvidence();
+        if (fakeAmount == 0) revert ZeroAmount();
+        id = ++nextChallengeId;
+        uint64 expiresAt = uint64(block.timestamp) + challengeTtl;
+        challenges[id] = Challenge(seller, buyer, msg.sender, fakeAmount, challengeBond, expiresAt, ChallengeStatus.Open);
+        openChallenges[seller]++;
+        if (!token.transferFrom(msg.sender, address(this), challengeBond)) revert TransferFailed();
+        emit LinkSubmitted(id, seller, buyer, msg.sender, fakeAmount, evidenceCid, expiresAt);
+    }
+
+    function disputeSlash(uint256 id, string calldata evidenceCid) external {
+        Challenge storage c = challenges[id];
+        if (msg.sender != c.seller) revert NotChallengeSeller();
+        if (c.status != ChallengeStatus.Open) revert ChallengeNotOpen();
+        if (block.timestamp >= c.expiresAt) revert ChallengeIsExpired();
+        if (bytes(evidenceCid).length == 0) revert EmptyEvidence();
+        emit SlashDisputed(id, msg.sender, evidenceCid);
+    }
+
+    /// @dev Clamps to the remaining stake instead of reverting, so a second pending slash still executes.
+    function executeSlash(uint256 id, uint256 amount) external onlyGovernance {
+        Challenge storage c = challenges[id];
+        if (c.status != ChallengeStatus.Open) revert ChallengeNotOpen();
+        if (block.timestamp >= c.expiresAt) revert ChallengeIsExpired();
+        if (amount == 0) revert ZeroAmount();
+        // Saturating cap: a huge fakeAmount must not make the challenge un-executable via overflow.
+        uint256 cap = c.fakeAmount > type(uint256).max / slashMultiple ? type(uint256).max : c.fakeAmount * slashMultiple;
+        if (amount > cap) revert AmountExceedsCap(amount, cap);
+        address seller = c.seller;
+        uint256 staked = stakeOf[seller];
+        if (staked == 0) revert NoStake();
+
+        uint256 slashed = amount < staked ? amount : staked;
+        uint256 reward = slashed * challengerShareBps / 10_000;
+        uint256 burned = slashed - reward;
+        stakeOf[seller] = staked - slashed;
+        c.status = ChallengeStatus.Executed;
+        openChallenges[seller]--;
+
+        if (!token.transfer(c.challenger, reward + c.bond)) revert TransferFailed();
+        if (burned != 0) token.burn(burned);
+        emit SlashExecuted(id, seller, c.buyer, c.challenger, slashed, reward, burned);
+    }
+
+    function closeExpired(uint256 id) external {
+        Challenge storage c = challenges[id];
+        if (c.status != ChallengeStatus.Open) revert ChallengeNotOpen();
+        if (block.timestamp < c.expiresAt) revert ChallengeNotExpired();
+        address seller = c.seller;
+        c.status = ChallengeStatus.Expired;
+        openChallenges[seller]--;
+        if (!token.transfer(seller, c.bond)) revert TransferFailed();
+        emit ChallengeExpired(id, seller, c.bond);
     }
 }
