@@ -1,11 +1,11 @@
 // Time-locked calls through the governed account (tech doc §7.3.4): request → wait 1 day → approve, or cancel.
 import { ALL_ERROR_ABI, GuardController, txIdFromReceipt, waitForTransactionAndAssertInner } from '@bloxchain/sdk'
 import { keccak256, size, slice, toBytes, type Address, type Hex } from 'viem'
-import { sellerStakeAbi } from '@nocap/shared'
+import { feedbackAbi, seedListAbi, sellerStakeAbi } from '@nocap/shared'
 import { wrappers, type Clients } from './account.js'
 import { TARGET_FUNCTIONS, selectorOf } from './selectors.js'
 
-const ERRORS = [...(ALL_ERROR_ABI as unknown as readonly unknown[]), ...sellerStakeAbi.filter((x) => x.type === 'error')]
+const ERRORS = [...(ALL_ERROR_ABI as unknown as readonly unknown[]), ...[...sellerStakeAbi, ...seedListAbi, ...feedbackAbi].filter((x) => x.type === 'error')]
 
 /** Gas the account forwards to the target call. Approve sends this plus overhead, so an estimate can't starve it. */
 export const EXEC_GAS_LIMIT = 1_000_000n

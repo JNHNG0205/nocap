@@ -1,13 +1,13 @@
-// tsx src/cli.ts <mint|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status> [args]
+// tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status> [args]
 // Keys come only from env (.env at the repo root, gitignored). Writes deployments/<network>.json: addresses, txIds, links. Never keys.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { encodeFunctionData, isAddress, isHex, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { sellerStakeAbi } from '@nocap/shared'
-import { applyPermissionPlan, approveFreeze, makeClients, mintAccount, readiness, requestFreeze } from './account.js'
+import { applyPermissionPlan, approveFreeze, assertTargetsDeployed, makeClients, mintAccount, readiness, registryHandover, requestFreeze } from './account.js'
 import { approve, cancel, pending, requestCall } from './actions.js'
-import { buildPermissionPlan, type GovernedTargets } from './permissions.js'
+import { REQUIRED_TARGETS, buildPermissionPlan, type GovernedTargets } from './permissions.js'
 
 const NETWORK = 'sepolia' // governance lives on Sepolia only (TRD 2.1)
 const EXPLORER = 'https://sepolia.etherscan.io'
@@ -68,18 +68,34 @@ async function main() {
       console.log('account', d.account, `${EXPLORER}/address/${d.account}`)
       break
     }
+    case 'registry-handover': {
+      // registry-handover evaluatorRegistry=0x…  Role A's deployer, not us, calls handOverGovernance(account) once.
+      const registry = asAddress(kv(args).evaluatorRegistry ?? d.targets?.evaluatorRegistry, 'evaluatorRegistry')
+      const h = await registryHandover(c, registry, needAccount(d))
+      console.log(`governance=${h.governance} handedOver=${h.handedOver}`)
+      if (h.done) console.log('handover done: the registry is governed by the account')
+      else {
+        console.log(`NOT DONE. Role A's registry deployer must run:\n  ${h.call}\nthen re-run registry-handover to verify.`)
+        process.exitCode = 1
+      }
+      break
+    }
     case 'configure': {
-      // configure sellerStake=0x… [evaluatorRegistry=0x… seedList=0x… feedback=0x…] [evaluator=0x… admin=0x… executor=0x…]
+      // configure sellerStake=0x… evaluatorRegistry=0x… seedList=0x… feedback=0x… [evaluator=0x… admin=0x… executor=0x…]
+      // ONE run with all four targets: handler grants can't be re-applied (TRD 9.2–9.3). Prechecked before any tx.
       // Role wallets default to the addresses of GOV_EVALUATOR_KEY / GOV_ADMIN_KEY / GOV_EXECUTOR_KEY.
       const a = kv(args)
-      const targets: GovernedTargets = { ...d.targets, sellerStake: asAddress(a.sellerStake ?? d.targets?.sellerStake, 'sellerStake') }
-      for (const t of ['evaluatorRegistry', 'seedList', 'feedback'] as const) if (a[t]) targets[t] = asAddress(a[t], t)
+      const given: Partial<GovernedTargets> = {}
+      for (const t of REQUIRED_TARGETS) if (a[t] ?? d.targets?.[t]) given[t] = asAddress(a[t] ?? d.targets?.[t], t)
+      const targets = await assertTargetsDeployed(c, given)
       const roles = {
         evaluator: a.evaluator ? asAddress(a.evaluator, 'evaluator') : addr('GOV_EVALUATOR_KEY'),
         admin: a.admin ? asAddress(a.admin, 'admin') : addr('GOV_ADMIN_KEY'),
         executor: a.executor ? asAddress(a.executor, 'executor') : addr('GOV_EXECUTOR_KEY'),
       }
       const account = needAccount(d)
+      const h = await registryHandover(c, targets.evaluatorRegistry, account)
+      if (!h.done) console.warn(`note: registry handover not done yet (registry add/remove will fail until then):\n  ${h.call}`)
       const plan = buildPermissionPlan(targets, roles)
       const txs = await applyPermissionPlan(c, account, plan, { ownerKey: key('GOV_OWNER_KEY'), broadcasterKey: key('GOV_BROADCASTER_KEY') })
       Object.assign(d, { targets, roles })
@@ -124,7 +140,7 @@ async function main() {
       break
     }
     default:
-      throw new Error('usage: tsx src/cli.ts <mint|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status>')
+      throw new Error('usage: tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status>')
   }
 }
 

@@ -35,6 +35,8 @@ import {
   type Clients,
 } from '../src/account.js'
 import { approve, cancel, requestCall } from '../src/actions.js'
+import { feedbackAbi, seedListAbi } from '@nocap/shared'
+import { assertTargetsDeployed, registryHandover } from '../src/account.js'
 
 const FORK_URL = process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com'
 const DAY = 86_400
@@ -286,5 +288,140 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
     )
     expect(r.errorName).toBe('NoPermission')
     expect(String(r.args.caller).toLowerCase()).toBe(broadcaster.address.toLowerCase())
+  })
+})
+
+// TRD 3.6, 6.4, 9.2–9.3: SeedList, Feedback and role A's EvaluatorRegistry join SellerStake in ONE configure run,
+// since handler grants can't be re-applied. Its own fork and account, so the slash suite above is untouched.
+describe.skipIf(!reachable)('full plan in one configure run: SeedList, Feedback, EvaluatorRegistry', { timeout: 120_000 }, () => {
+  let anvil: Awaited<ReturnType<typeof startAnvil>>
+  let c: Clients
+  let test: ReturnType<typeof createTestClient>
+  let account: Address
+  let plan: PermissionPlan
+  let targets: { sellerStake: Address; evaluatorRegistry: Address; seedList: Address; feedback: Address }
+  const approvedEvaluator = dev(9)
+  const registryAbi = () => artifact('EvaluatorRegistry').abi
+
+  const warp = async (sec: number) => {
+    await test.increaseTime({ seconds: sec })
+    await test.mine({ blocks: 1 })
+  }
+  const deploy = async (name: string, args: unknown[] = []) => {
+    const { abi, bytecode } = artifact(name)
+    const w = c.wallet(deployer.key)
+    const hash = await w.deployContract({ abi, bytecode, args, account: w.account!, chain: c.chain })
+    return (await c.public.waitForTransactionReceipt({ hash })).contractAddress!
+  }
+  const read = (address: Address, abi: any, functionName: string, args: unknown[] = []) =>
+    c.public.readContract({ address, abi, functionName, args }) as Promise<any>
+  /** Request as `who`, check the early approve is refused, wait the 1-day lock, approve as EXECUTOR. */
+  const timeLocked = async (who: { key: Hex }, target: Address, data: Hex) => {
+    const txId = await requestCall(c, account, who.key, target, data)
+    expect((await revertOf(approve(c, account, executor.key, txId))).errorName).toBe('BeforeReleaseTime')
+    await warp(DAY + 1)
+    const receipt = await c.public.getTransactionReceipt({ hash: await approve(c, account, executor.key, txId) })
+    expect(readInnerOutcomes(receipt, { address: account }).map((o) => [o.txId, o.statusName])).toEqual([[txId, 'COMPLETED']])
+    return receipt
+  }
+
+  beforeAll(async () => {
+    for (let i = 0; ; i++) {
+      try {
+        anvil = await startAnvil(['--fork-url', FORK_URL, '--gas-limit', '300000000', '--retries', '10'])
+        break
+      } catch (e) {
+        if (i === 7) throw e
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+    }
+    c = makeClients(anvil.url)
+    test = createTestClient({ mode: 'anvil', chain: c.chain, transport: http(anvil.url) })
+    for (const a of [owner, broadcaster, recovery, evaluator, admin, executor, deployer]) {
+      await test.setBalance({ address: a.address, value: 10n ** 21n })
+    }
+    account = (await mintAccount(c, { ownerKey: owner.key, broadcaster: broadcaster.address, recovery: recovery.address })).account
+
+    const token = await deploy('MockBurnableToken')
+    // Role A's registry starts under an interim deployer, then hands over once (EvaluatorRegistry.handOverGovernance).
+    const registry = await deploy('EvaluatorRegistry', [deployer.address, [approvedEvaluator.address]])
+    targets = {
+      sellerStake: await deploy('SellerStake', [token, account, 1_000_000n, BigInt(3 * DAY), BigInt(DAY), 5, 2000]),
+      evaluatorRegistry: registry,
+      seedList: await deploy('SeedList', [account]),
+      feedback: await deploy('Feedback', [account]),
+    }
+    expect((await registryHandover(c, registry, account)).done).toBe(false)
+    const w = c.wallet(deployer.key)
+    const hash = await w.writeContract({ address: registry, abi: registryAbi(), functionName: 'handOverGovernance', args: [account], account: w.account!, chain: c.chain })
+    expect((await c.public.waitForTransactionReceipt({ hash })).status).toBe('success')
+
+    await assertTargetsDeployed(c, targets)
+    plan = buildPermissionPlan(targets, { evaluator: evaluator.address, admin: admin.address, executor: executor.address })
+    await applyPermissionPlan(c, account, plan, { ownerKey: owner.key, broadcasterKey: broadcaster.key })
+  }, 600_000)
+
+  afterAll(async () => {
+    await anvil?.stop()
+  })
+
+  it('configure precheck: refuses a missing target or one without code, before any tx', async () => {
+    await expect(assertTargetsDeployed(c, { sellerStake: targets.sellerStake, evaluatorRegistry: targets.evaluatorRegistry })).rejects.toThrow(
+      /missing target\(s\): seedList, feedback/,
+    )
+    await expect(assertTargetsDeployed(c, { ...targets, feedback: '0x00000000000000000000000000000000DeaDBeef' })).rejects.toThrow(/feedback .* has no code/)
+  })
+
+  it('registry handover: governance() is the account and the handover is spent', async () => {
+    const h = await registryHandover(c, targets.evaluatorRegistry, account)
+    expect(h).toMatchObject({ done: true, handedOver: true })
+    expect(h.governance.toLowerCase()).toBe(account.toLowerCase())
+  })
+
+  it('readiness is ready for the full plan', async () => {
+    const { ready, report } = await readiness(c, account, plan)
+    expect(ready, report).toBe(true)
+  })
+
+  it('ADMIN time-locked SeedList.update executes after 1 day', async () => {
+    const h = keccak256(toBytes('seed-list-v1'))
+    const receipt = await timeLocked(admin, targets.seedList, encodeFunctionData({ abi: seedListAbi, functionName: 'update', args: [h] }))
+    const ev = receipt.logs
+      .filter((l) => l.address.toLowerCase() === targets.seedList.toLowerCase())
+      .map((l) => decodeEventLog({ abi: seedListAbi, data: l.data, topics: l.topics }))
+    expect(ev.map((e) => [e.eventName, e.args])).toEqual([['SeedListUpdated', { version: 1n, previousHash: `0x${'0'.repeat(64)}`, newHash: h }]])
+    expect(await read(targets.seedList, seedListAbi, 'seedListHash')).toBe(h)
+    expect(await read(targets.seedList, seedListAbi, 'version')).toBe(1n)
+  })
+
+  it('EVALUATOR time-locked Feedback.overrideOutcome executes after 1 day', async () => {
+    const receipt = await timeLocked(evaluator, targets.feedback, encodeFunctionData({ abi: feedbackAbi, functionName: 'overrideOutcome', args: [7n, 2] }))
+    const ev = receipt.logs
+      .filter((l) => l.address.toLowerCase() === targets.feedback.toLowerCase())
+      .map((l) => decodeEventLog({ abi: feedbackAbi, data: l.data, topics: l.topics }))
+    expect(ev.map((e) => [e.eventName, e.args])).toEqual([['FeedbackOverridden', { jobId: 7n, outcome: 2 }]])
+    const [outcome, overriddenAt] = await read(targets.feedback, feedbackAbi, 'overrides', [7n])
+    expect(outcome).toBe(2)
+    expect(overriddenAt).toBeGreaterThan(0n)
+  })
+
+  it('EVALUATOR time-locked EvaluatorRegistry.remove executes after 1 day', async () => {
+    expect(await read(targets.evaluatorRegistry, registryAbi(), 'isApproved', [approvedEvaluator.address])).toBe(true)
+    const data = encodeFunctionData({ abi: registryAbi(), functionName: 'remove', args: [approvedEvaluator.address] })
+    await timeLocked(evaluator, targets.evaluatorRegistry, data)
+    expect(await read(targets.evaluatorRegistry, registryAbi(), 'isApproved', [approvedEvaluator.address])).toBe(false)
+  })
+
+  it('ADMIN requests Feedback.overrideOutcome → NoPermission(admin)', async () => {
+    const data = encodeFunctionData({ abi: feedbackAbi, functionName: 'overrideOutcome', args: [8n, 1] })
+    const r = await revertOf(requestCall(c, account, admin.key, targets.feedback, data))
+    expect(r.errorName).toBe('NoPermission')
+    expect(String(r.args.caller).toLowerCase()).toBe(admin.address.toLowerCase())
+  })
+
+  it('setGovernance is not whitelisted on the EvaluatorRegistry → TargetNotWhitelisted', async () => {
+    const data = encodeFunctionData({ abi: seedListAbi, functionName: 'setGovernance', args: [admin.address] })
+    const r = await revertOf(requestCall(c, account, admin.key, targets.evaluatorRegistry, data))
+    expect(r.errorName).toBe('TargetNotWhitelisted')
   })
 })
