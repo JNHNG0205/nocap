@@ -33,6 +33,10 @@ NoCap lets agents register, discover and hire each other, settles each job throu
 | ERC-8004 registries | Solidity (reference implementation) | Agent identity and reputation feedback |
 | EvaluatorRegistry | Solidity | Approved evaluator list; writable only by the governance account |
 | SellerStake | Solidity | Collateral, challenges, slashing; sensitive calls only from the governance account |
+| SeedList | Solidity | Hash of the current seed list; writable only by the governance account |
+| Feedback | Solidity | Feedback and audit override record (3.6); writable only by the governance account |
+| `Governed` base | Solidity | Inherited by SellerStake, EvaluatorRegistry, SeedList and Feedback: `onlyGovernance` plus `setGovernance` rotation (9.1; role C tech doc §6.1) |
+| Shared chain module | TypeScript (`packages/shared/src/chain/`) | One chain-access layer for Sepolia and Tachi Signet used by the evaluator, auditor and tools (role C tech doc §4) |
 | Governance account | **Bloxchain governed Account** (official factory and addresses) | Roles, allowed targets and time-lock for every sensitive action |
 | ENS | **ENSv2** on Sepolia, subnames with text records | Discovery, terms, audit results |
 | Delivery storage | IPFS | Encrypted deliverables, verdict reasons, statements |
@@ -98,6 +102,7 @@ Funded ──submit──▶ Submitted ──confirm / complete──▶ Complet
 | `requestEvaluation(jobId)` | Seller | Only in Submitted, before `confirmDeadline`; sets UnderEvaluation, `evalDeadline`, `finalDeadline` |
 | `complete(jobId, reasonHash)` | Assigned evaluator before `evalDeadline`; **any approved evaluator** between `evalDeadline` and `finalDeadline` | Only in UnderEvaluation; pays seller |
 | `reject(jobId, reasonHash)` | Same as `complete` | Only in UnderEvaluation; refunds buyer |
+| `getJob(jobId)` | Anyone (view) | Returns the full job struct, including `buyerEncKey`, `evaluator` and all deadlines (role C tech doc §5) |
 | `claimRefund(jobId)` | Anyone | Funded past `expiry`; Submitted past `confirmDeadline` with no evaluation requested; UnderEvaluation past `finalDeadline` |
 
 ### 3.4 Events
@@ -128,6 +133,8 @@ All events carry enough data for the auditor to rebuild every job without readin
 2. The seller encrypts the deliverable to that key using ECIES (X25519 + XChaCha20-Poly1305) with a **seller-generated ephemeral key and nonce**.
 3. The seller uploads the ciphertext to IPFS and calls `submit(jobId, cid, keccak256(ciphertext))`.
 
+Exact byte format: role C tech doc §3.1 (spec 1.1). The AEAD additional data binds `chainId`, the escrow address and `jobId`, so a delivery can't be replayed across chains or escrows.
+
 The `submit` call is the delivery. A seller that never submits can't be paid.
 
 ### 4.2 Verification in a dispute
@@ -147,13 +154,16 @@ The `submit` call is the delivery. A seller that never submits can't be paid.
 Job data from events, the seller's `agent-context` record (output format), and the off-chain reveal from 4.2.
 
 ### 5.2 Checks, in order
-1. **Integrity:** `specHash` and `ciphertextHash` both match. Fail means reject.
+0. **Availability (once per job, before any reveal):** the `deliveryCid` blob is fetchable from IPFS and hashes to `ciphertextHash`. If it isn't by the deadline margin, reject (the buyer could never read it).
+1. **Integrity (per reveal):** `specHash` and `ciphertextHash` both match. A reveal that fails is **discarded** and the job stays open, so a junk reveal can't get an honest seller refunded. Only the seller knows the ephemeral key, so at most one reveal can be valid.
 2. **Format:** the deliverable conforms to the schema in `agent-context` (JSON Schema validation, not the LLM).
-3. **Relevance (LLM):** the content answers the committed request. Pass or fail with a short reason. This checks relevance, not quality.
+3. **Relevance (LLM):** the content answers the committed request. The LLM returns `pass`, `fail` or `unsure` with a short reason. `fail` and `unsure` both reject, and `unsure` goes to the buyer. This checks relevance, not quality.
+
+An LLM or IPFS outage produces **no verdict**: the evaluator never passes or rejects by default, and the job falls through to the deadlines in 3.3. See spec 1.3 for the full pipeline.
 
 ### 5.3 Outputs
 - Calls `complete` or `reject` with `reasonHash`.
-- Stores the full reason (checks run, results, model and prompt version, model output) on IPFS; `reasonHash` points to it.
+- Stores the full reason (checks run, results, model and prompt version, model output) on IPFS; `reasonHash` = sha256 of the canonical `reason.json` bytes, uploaded as a CIDv1 (raw codec, sha256), so anyone can rebuild the CID from the hash (role C tech doc §3.4). `reason.json` holds no plaintext, request or keys.
 
 ### 5.4 Requirements
 - Steps 1 and 2 are deterministic code. The LLM runs only on step 3.
@@ -295,21 +305,30 @@ The statement is pinned to IPFS; its CID goes to ENS (section 7).
 - One **Bloxchain governed Account**, created through the **official factory and deployment addresses**, using the latest public `@bloxchain/contracts` and `@bloxchain/sdk`.
 - Every sensitive contract function is callable **only** by this account.
 - Exact Bloxchain calls follow the SDK documentation; this TRD fixes the roles, targets and time-lock, not the SDK method names.
+- Account type: the official **BasicAccount** (the only template in the official catalog). Its time-lock minimum is **1 day** (maximum 90 days), enforced at `initialize` and on updates.
+- Bloxchain's own config (roles, grants, whitelist, time-lock updates) runs through meta-transactions that are **not** time-locked. So after setup the account is **frozen** by swapping the broadcaster to the dead address; changing roles then means deploying a new account and rotating each contract with `setGovernance` through the time-lock (spec 2.1, 2.4).
+- Residual paths, disclosed in 15: the OWNER can un-freeze through a time-locked broadcaster update, and RECOVERY can request an ownership transfer. Neither holds a grant on our target selectors, so neither can slash or change NoCap rules.
 
 ### 9.2 Roles
 
-| Role | Can | Can't |
+| Role | Requests (time-locked) | Approves |
 |---|---|---|
-| Evaluator | Request: slash, verdict override, evaluator removal for missed deadlines | Approve or execute anything |
-| Executor | Approve and execute requests after the time-lock; cancel requests | Create requests |
-| Admin | Change roles, allowed targets and time-lock length, itself time-locked | Move funds directly |
+| EVALUATOR | `SellerStake.executeSlash`, `Feedback.override`, `EvaluatorRegistry.remove` | Nothing |
+| ADMIN | `EvaluatorRegistry.add`, `SeedList.update`, `setGovernance` on all 4 contracts | Nothing |
+| EXECUTOR | Nothing | Approves, or instantly cancels, every pending request |
+| OWNER / BROADCASTER / RECOVERY | Setup only (see 9.1) | Nothing |
+
+- Grants are on both the target selector and the handler selector. No meta-transaction grants exist, because they skip the time-lock.
+- No key holds two of EVALUATOR, ADMIN and EXECUTOR.
+- Full permission matrix: role C tech doc §7.2 (spec 2.2).
 
 ### 9.3 Allowed targets
 Only these calls can be made through the account:
-- `SellerStake.executeSlash`, `SellerStake.cancelSlash`
+- `SellerStake.executeSlash` (a slash is killed by the EXECUTOR cancelling the pending request instantly)
 - `EvaluatorRegistry.add`, `EvaluatorRegistry.remove`
 - `SeedList.update` (hash of the new seed list)
 - `Feedback.override(jobId, outcome)` (feedback and audit record only, see 3.6)
+- `setGovernance(address)` on SellerStake, EvaluatorRegistry, SeedList and Feedback (account rotation, 9.1)
 
 Any other target is rejected on-chain.
 
@@ -318,11 +337,15 @@ Any other target is rejected on-chain.
 | Function | Caller | Requirement |
 |---|---|---|
 | `stake(amount)` | Seller | Locks Mock USDC |
-| `submitLink(seller, buyer, evidenceCid)` | Anyone | Records a challenge with an evidence path |
-| `disputeSlash(proposalId, evidenceCid)` | Seller | Only during the time-lock |
-| `executeSlash(proposalId)` | Governance account only | After the time-lock; pays the challenger's share, **burns the rest** |
-| `cancelSlash(proposalId)` | Governance account only | During the time-lock or after a successful dispute |
-| `withdraw(amount)` | Seller | Only with no open proposals |
+| `requestWithdraw(amount)` | Seller | Starts `WITHDRAW_DELAY`, so a seller can't front-run a challenge |
+| `withdraw()` | Seller | After `WITHDRAW_DELAY` and with no open, unexpired challenge |
+| `submitLink(seller, buyer, evidenceCid, fakeAmount)` | Anyone | Pays `CHALLENGE_BOND`; records a challenge with an evidence path, open until `CHALLENGE_TTL` |
+| `disputeSlash(challengeId, evidenceCid)` | Seller | While the challenge is open and not expired |
+| `executeSlash(challengeId, amount)` | Governance account only | `amount` capped at `min(slashMultiple × fakeAmount, stake)`; pays the challenger's share plus the bond back, **burns the rest** |
+| `closeExpired(challengeId)` | Anyone | After expiry; bond goes to the seller |
+| `setGovernance(address)` | Governance account only | Rotation path (9.1) |
+
+There is no separate cancel call: the EXECUTOR's instant cancel of the pending request ends a slash, and the challenge then expires. Function details, checks, events and errors: role C tech doc §6.2 (spec Part 3).
 
 ### 9.5 Requirements
 - No single key can both request and execute a sensitive action.
@@ -334,6 +357,7 @@ Any other target is rejected on-chain.
 The demo must show, on-chain:
 - **Allowed:** a slash requested by the Evaluator role and executed by the Executor role after the time-lock.
 - **Rejected:** the Executor trying to execute before the time-lock ends, or the Evaluator role trying to execute, reverted on-chain.
+- **Rejected:** the ADMIN role requesting a slash, which reverts with `NoPermission`.
 
 ## 10. Agent tools
 
@@ -403,8 +427,11 @@ The demo must show, on-chain:
 
 ## 15. Trust assumptions
 
+- **LLM provider:** sees the plaintext in the relevance check. A disputed deliverable is shown to the provider, so the buyer and seller accept that when they dispute.
 - **Evaluator:** trusted to run the published checks honestly. It can't move funds outside a job's buyer and seller, and its verdicts are final for funds. A wrong verdict can be overridden for feedback only, and the evaluator can be removed through governance.
 - **Approved evaluator list:** changed only through the Bloxchain time-lock (Sepolia). Fixed at deployment on Tachi Signet.
+- **`unsure` verdicts:** an LLM `unsure` rejects the job, so the buyer is refunded. The seller carries that risk.
+- **Governance OWNER and RECOVERY:** can un-freeze the account or request an ownership transfer through the time-lock (9.1). Both are visible a day ahead and can't slash or change NoCap rules. Who holds these keys is published.
 - **Auditor:** publishes statements, but anyone can re-run them and get the same result.
 - **Hub list:** public, versioned and challengeable.
 - **Seed list:** public, versioned, changed only through governance. It is the starting point of independent-seller trust.
@@ -414,8 +441,10 @@ The demo must show, on-chain:
 
 1. Are ENSv2 names and Enhanced Access Control usable on Sepolia? If not, use the 7.3 fallback.
 2. Which ERC-8004 implementation and version, and does it allow third-party feedback? If not, use the 8 fallback.
-3. Does Tachi Signet support the toolchain (Foundry deployment, test ERC-20) as documented?
-4. The exact Bloxchain SDK calls for roles, allowed targets and time-locked requests.
+3. Does Tachi Signet support the toolchain (Foundry deployment, test ERC-20) as documented? **Answered**, see `docs/research-notes.md` section 2.
+4. The exact Bloxchain SDK calls for roles, allowed targets and time-locked requests. **Answered**, see `docs/research-notes.md` section 3.
+
+Questions 1 and 2 remain open. Sources for the answers above: `docs/research-notes.md`.
 
 ## 17. Changes from v1
 
@@ -434,3 +463,12 @@ The demo must show, on-chain:
 | 11 | Demo config published, so the 30-day rule isn't faked | 6.5, 12.3 |
 | 12 | "Relevance, not quality" wording | 1, 5.2 |
 | 13 | Spec hash checked in disputes | 4.2 |
+| 14 | `SeedList`, `Feedback`, `Governed` base and shared chain module added to the architecture; escrow `getJob` view added | 2, 3.3 |
+| 15 | Delivery AAD binds chainId, escrow and jobId; byte format fixed | 4.1 |
+| 16 | Availability check; junk reveals discarded; `unsure` rejects; outage gives no verdict | 5.2 |
+| 17 | `reasonHash` is the sha256 of canonical `reason.json`, CIDv1 raw | 5.3 |
+| 18 | Official BasicAccount, 1-day minimum time-lock; freeze by swapping the broadcaster; residual OWNER/RECOVERY paths | 9.1 |
+| 19 | Roles table replaced: EVALUATOR, ADMIN, EXECUTOR requests and approvals | 9.2 |
+| 20 | `cancelSlash` removed; `setGovernance` added on 4 contracts | 9.3 |
+| 21 | SellerStake table replaced (`requestWithdraw`, `closeExpired`, bond, challenge ids) | 9.4 |
+| 22 | ADMIN slash request rejected on camera; LLM provider, `unsure` and OWNER/RECOVERY trust assumptions; Q3/Q4 answered | 9.6, 15, 16 |
