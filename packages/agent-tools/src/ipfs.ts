@@ -51,8 +51,6 @@ export type PinataOptions = {
   jwt: string
   /** The account's dedicated gateway, e.g. https://<name>.mypinata.cloud (PINATA_GATEWAY). */
   gateway: string
-  /** Override for tests. */
-  uploadUrl?: string
 }
 
 /**
@@ -61,14 +59,13 @@ export type PinataOptions = {
  * Integrity doesn't rest on the gateway: confirm_delivery checks keccak256(bytes) against the chain.
  */
 export function pinataIpfs(opts: PinataOptions): Ipfs {
-  const uploadUrl = opts.uploadUrl ?? 'https://uploads.pinata.cloud/v3/files'
   const gateway = opts.gateway.replace(/\/+$/, '')
   return {
     async add(bytes) {
       const form = new FormData()
       form.append('file', new Blob([bytes.slice()], { type: 'application/octet-stream' }), 'nocap-delivery.bin')
       form.append('network', 'public')
-      const res = await fetch(uploadUrl, { method: 'POST', headers: { Authorization: `Bearer ${opts.jwt}` }, body: form })
+      const res = await fetch('https://uploads.pinata.cloud/v3/files', { method: 'POST', headers: { Authorization: `Bearer ${opts.jwt}` }, body: form })
       if (!res.ok) throw new Error(`Pinata upload failed: HTTP ${res.status} ${await res.text().catch(() => '')}`)
       const cid = (await res.json())?.data?.cid
       if (typeof cid !== 'string' || !cid) throw new Error('Pinata upload: no data.cid in response')
