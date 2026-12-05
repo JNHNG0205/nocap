@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { toFunctionSelector, type Hex } from 'viem'
-import { TxAction, buildPermissionPlan, type GovernedTargets, type RoleName, type RoleWallets } from '../src/permissions.js'
+import { existsSync, readFileSync } from 'node:fs'
+import { toFunctionSelector, type AbiFunction, type Hex } from 'viem'
+import { feedbackAbi, seedListAbi, sellerStakeAbi } from '@nocap/shared'
+import { REQUIRED_TARGETS, TxAction, buildPermissionPlan, missingTargets, type GovernedTargets, type RoleName, type RoleWallets } from '../src/permissions.js'
 import { HANDLER_SELECTORS, TARGET_FUNCTIONS, selectorOf } from '../src/selectors.js'
 
 const allTargets: GovernedTargets = {
@@ -16,7 +18,7 @@ const wallets: RoleWallets = {
 }
 
 const sel = (name: keyof typeof TARGET_FUNCTIONS) => selectorOf(TARGET_FUNCTIONS[name].signature)
-const SIX = (['executeSlash', 'override', 'remove', 'add', 'update', 'setGovernance'] as const).map(sel)
+const SIX = (['executeSlash', 'overrideOutcome', 'remove', 'add', 'update', 'setGovernance'] as const).map(sel)
 const { request: H_REQ, approve: H_APP, cancel: H_CAN } = HANDLER_SELECTORS
 
 function grantsOf(plan: ReturnType<typeof buildPermissionPlan>, role: RoleName) {
@@ -37,6 +39,48 @@ describe('selectors', () => {
   })
 })
 
+// Real signatures: every governed function exists on every contract it targets (TRD 9.2–9.3).
+const registryOut = new URL('../../../contracts/out/EvaluatorRegistry.sol/EvaluatorRegistry.json', import.meta.url)
+const registryAbi = existsSync(registryOut) ? JSON.parse(readFileSync(registryOut, 'utf8')).abi : null
+const abiOf: Record<keyof GovernedTargets, readonly unknown[] | null> = {
+  sellerStake: sellerStakeAbi,
+  seedList: seedListAbi,
+  feedback: feedbackAbi,
+  evaluatorRegistry: registryAbi,
+}
+const signaturesOf = (abi: readonly unknown[]) =>
+  (abi as AbiFunction[]).filter((e) => e.type === 'function').map((e) => `${e.name}(${e.inputs.map((i) => i.type).join(',')})`)
+
+describe('target signatures match the contracts', () => {
+  for (const [name, fn] of Object.entries(TARGET_FUNCTIONS)) {
+    for (const target of fn.targets) {
+      it(`${name}: ${fn.signature} exists on ${target}`, () => {
+        const abi = abiOf[target]
+        if (!abi) return // contracts/out not built
+        expect(signaturesOf(abi)).toContain(fn.signature)
+      })
+    }
+  }
+  it('Feedback uses overrideOutcome: `override` is a reserved Solidity keyword', () => {
+    expect(TARGET_FUNCTIONS.overrideOutcome.signature).toBe('overrideOutcome(uint256,uint8)')
+  })
+  it('EvaluatorRegistry has no setGovernance, so it is not a setGovernance target', () => {
+    expect(TARGET_FUNCTIONS.setGovernance.targets).not.toContain('evaluatorRegistry')
+    if (registryAbi) expect(signaturesOf(registryAbi)).not.toContain('setGovernance(address)')
+  })
+})
+
+describe('missingTargets (configure runs once, so all four are required)', () => {
+  it('none missing for the full set', () => {
+    expect(REQUIRED_TARGETS).toEqual(['sellerStake', 'evaluatorRegistry', 'seedList', 'feedback'])
+    expect(missingTargets(allTargets)).toEqual([])
+  })
+  it('names each missing target', () => {
+    expect(missingTargets({ sellerStake: allTargets.sellerStake })).toEqual(['evaluatorRegistry', 'seedList', 'feedback'])
+    expect(missingTargets({ ...allTargets, feedback: undefined })).toEqual(['feedback'])
+  })
+})
+
 describe('buildPermissionPlan', () => {
   const plan = buildPermissionPlan(allTargets, wallets)
 
@@ -52,9 +96,9 @@ describe('buildPermissionPlan', () => {
     }
   })
 
-  it('evaluator requests exactly executeSlash, override, remove; admin exactly add, update, setGovernance', () => {
+  it('evaluator requests exactly executeSlash, overrideOutcome, remove; admin exactly add, update, setGovernance', () => {
     const R = TxAction.EXECUTE_TIME_DELAY_REQUEST
-    expect(selectorsWith(plan, 'NOCAP_EVALUATOR', R, SIX)).toEqual(new Set([sel('executeSlash'), sel('override'), sel('remove')]))
+    expect(selectorsWith(plan, 'NOCAP_EVALUATOR', R, SIX)).toEqual(new Set([sel('executeSlash'), sel('overrideOutcome'), sel('remove')]))
     expect(selectorsWith(plan, 'NOCAP_ADMIN', R, SIX)).toEqual(new Set([sel('add'), sel('update'), sel('setGovernance')]))
     for (const role of ['NOCAP_EVALUATOR', 'NOCAP_ADMIN'] as const) {
       for (const g of grantsOf(plan, role)) expect(g.actions).toEqual([R])
@@ -94,15 +138,16 @@ describe('buildPermissionPlan', () => {
     expect(new Set(keys).size).toBe(keys.length)
   })
 
-  it('whitelist is exactly the §7.2 set; setGovernance on all 4 targets, registered once', () => {
+  it('whitelist is exactly the §7.2 set; setGovernance on SellerStake, SeedList, Feedback only, registered once', () => {
     const pairs = plan.whitelist.map((w) => `${w.selector}@${w.target}`).sort()
     const expected = [
       [sel('executeSlash'), allTargets.sellerStake],
-      [sel('override'), allTargets.feedback!],
+      [sel('overrideOutcome'), allTargets.feedback!],
       [sel('remove'), allTargets.evaluatorRegistry!],
       [sel('add'), allTargets.evaluatorRegistry!],
       [sel('update'), allTargets.seedList!],
-      ...[allTargets.sellerStake, allTargets.evaluatorRegistry!, allTargets.seedList!, allTargets.feedback!].map((t) => [sel('setGovernance'), t]),
+      // EvaluatorRegistry has a one-shot handOverGovernance and no setGovernance (role A's contract).
+      ...[allTargets.sellerStake, allTargets.seedList!, allTargets.feedback!].map((t) => [sel('setGovernance'), t]),
     ].map(([s, t]) => `${s}@${t}`).sort()
     expect(pairs).toEqual(expected)
     expect(plan.functions.filter((f) => f.selector === sel('setGovernance'))).toHaveLength(1)
@@ -125,7 +170,7 @@ describe('buildPermissionPlan', () => {
       [`${sel('executeSlash')}@${allTargets.sellerStake}`, `${sel('setGovernance')}@${allTargets.sellerStake}`].sort(),
     )
     expect(p.functions.map((f) => f.selector).sort()).toEqual([sel('executeSlash'), sel('setGovernance')].sort())
-    const missing = [sel('override'), sel('remove'), sel('add'), sel('update')]
+    const missing = [sel('overrideOutcome'), sel('remove'), sel('add'), sel('update')]
     expect(p.grants.some((g) => missing.includes(g.selector))).toBe(false)
     // EVALUATOR still requests executeSlash, ADMIN still requests setGovernance
     expect(selectorsWith(p, 'NOCAP_EVALUATOR', 0, [sel('executeSlash')]).size).toBe(1)

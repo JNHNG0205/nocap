@@ -45,6 +45,7 @@ import {
   createWalletClient,
   http,
   keccak256,
+  parseAbi,
   toBytes,
   type Address,
   type Chain,
@@ -54,7 +55,7 @@ import {
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { sepolia } from 'viem/chains'
-import type { PermissionPlan } from './permissions.js'
+import { missingTargets, REQUIRED_TARGETS, type GovernedTargets, type PermissionPlan } from './permissions.js'
 
 export const FREEZE_BROADCASTER: Address = '0x000000000000000000000000000000000000dEaD'
 const ERRORS = ALL_ERROR_ABI as unknown as readonly unknown[]
@@ -127,6 +128,39 @@ export function assertRoleWalletsSeparate(plan: PermissionPlan, core: { owner: A
   for (const r of plan.roles) {
     const hit = named.find(([, a]) => lower(a) === lower(r.wallet))
     if (hit) throw new Error(`${r.name} wallet ${r.wallet} is the account's ${hit[0]}; role wallets must be separate keys`)
+  }
+}
+
+/**
+ * configure precheck (TRD 9.2–9.3): configure runs once (handler grants can't be re-applied), so every governed
+ * target must be given and deployed before any config tx is sent.
+ */
+export async function assertTargetsDeployed(c: Clients, t: Partial<GovernedTargets>): Promise<Required<GovernedTargets>> {
+  const missing = missingTargets(t)
+  if (missing.length) throw new Error(`configure precheck: missing target(s): ${missing.join(', ')}`)
+  for (const k of REQUIRED_TARGETS) {
+    const code = await c.public.getCode({ address: t[k]! })
+    if (!code || code === '0x') throw new Error(`configure precheck: ${k} ${t[k]} has no code`)
+  }
+  return t as Required<GovernedTargets>
+}
+
+const registryGovAbi = parseAbi(['function governance() view returns (address)', 'function handedOver() view returns (bool)'])
+
+/**
+ * Role A's EvaluatorRegistry moves governance once, by its interim deployer calling `handOverGovernance(account)`.
+ * That is not our key: report the exact call and whether it has happened.
+ */
+export async function registryHandover(c: Clients, registry: Address, account: Address) {
+  const [governance, handedOver] = await Promise.all([
+    c.public.readContract({ address: registry, abi: registryGovAbi, functionName: 'governance' }),
+    c.public.readContract({ address: registry, abi: registryGovAbi, functionName: 'handedOver' }),
+  ])
+  return {
+    governance,
+    handedOver,
+    done: handedOver && lower(governance) === lower(account),
+    call: `cast send ${registry} "handOverGovernance(address)" ${account} --rpc-url $SEPOLIA_RPC_URL --account <registry deployer>`,
   }
 }
 

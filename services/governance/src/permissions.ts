@@ -5,7 +5,14 @@ import { HANDLER_SELECTORS, TARGET_FUNCTIONS, selectorOf } from './selectors.js'
 export { TxAction }
 
 // §7.1 types
-export type GovernedTargets = { sellerStake: Hex; evaluatorRegistry?: Hex; seedList?: Hex; feedback?: Hex } // optional until A deploys
+// Optional in the pure plan only; the CLI's configure requires all four (missingTargets), since it runs once.
+export type GovernedTargets = { sellerStake: Hex; evaluatorRegistry?: Hex; seedList?: Hex; feedback?: Hex }
+export const REQUIRED_TARGETS = ['sellerStake', 'evaluatorRegistry', 'seedList', 'feedback'] as const satisfies readonly (keyof GovernedTargets)[]
+
+/** Targets the one-time configure still lacks. Handler grants can't be re-applied, so configure needs all four. */
+export function missingTargets(t: Partial<GovernedTargets>): (keyof GovernedTargets)[] {
+  return REQUIRED_TARGETS.filter((k) => !t[k])
+}
 export type RoleWallets = { evaluator: Hex; admin: Hex; executor: Hex }
 export type RoleName = 'NOCAP_EVALUATOR' | 'NOCAP_ADMIN' | 'NOCAP_EXECUTOR'
 export type FunctionReg = { signature: string; selector: Hex; operationName: string; actions: TxAction[] }
