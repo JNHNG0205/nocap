@@ -1,0 +1,8 @@
+# TEST-ONLY stub of A's escrow (TRD 3.1, 3.3, 3.4) so D can test agents on Anvil.
+# Never deployed to Sepolia or Tachi. Reuses forge-std from contracts/lib.
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["../../../contracts/lib"]
+remappings = ["forge-std/=../../../contracts/lib/forge-std/src/"]

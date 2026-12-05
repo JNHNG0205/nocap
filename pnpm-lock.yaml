@@ -249,7 +249,24 @@ importers:
         specifier: ^5
         version: 5.9.3
 
-  packages/agent-tools: {}
+  packages/agent-tools:
+    dependencies:
+      '@nocap/shared':
+        specifier: workspace:*
+        version: link:../shared
+      viem:
+        specifier: ^2.58.8
+        version: 2.58.8(typescript@5.9.3)(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.43
+        version: 20.19.43
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
   packages/shared:
     dependencies:
@@ -262,6 +279,28 @@ importers:
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
+      viem:
+        specifier: ^2.58.8
+        version: 2.58.8(typescript@5.9.3)(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.43
+        version: 20.19.43
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  services/agents:
+    dependencies:
+      '@nocap/agent-tools':
+        specifier: workspace:*
+        version: link:../../packages/agent-tools
+      '@nocap/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       viem:
         specifier: ^2.58.8
         version: 2.58.8(typescript@5.9.3)(zod@4.6.7)
