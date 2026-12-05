@@ -1,0 +1,65 @@
+# Sepolia seeding checklist (D)
+
+Not started. `pnpm --filter @nocap/agents seed` with `CHAIN=sepolia` stops on purpose until every item below
+is done. Anvil runs the same script against A's real contracts today (100 WeatherBot jobs, $100 claimed).
+
+## 1. C's evaluator live, with an approved key
+
+- [ ] **Intake endpoint.** Sellers hand over the dispute reveal after `requestEvaluation` (TRD 4.2). Seeding
+      calls `sendReveal`, which is still `TODO(C)` in `scripts/seed.ts`. Proposal in `docs/handoff-D.md`:
+      `POST /reveal` with the `DisputeReveal` JSON, `jobId` as a decimal string. Set `EVALUATOR_URL`.
+- [ ] **Key approved in A's `EvaluatorRegistry`** (`0xB5B576E274951eC482254b32f3Fe7AF70614a222`). Until the
+      Bloxchain handover, only the interim governance `0xC3944f…2611` (A) can `add` it; after it, only C's
+      governed account (TRD 9.3).
+- [ ] **Decide what happens to A's two test evaluators** (`0x94cf…eBc`, `0xa3bb…7A7A`). The escrow assigns
+      evaluators round-robin, so while they stay approved next to C's, about two thirds of the 8 disputed jobs go to keys nobody
+      runs. C's evaluator can still take them over after `evalDeadline`, but only if it watches for
+      `EvaluationRequested` on jobs assigned to others; otherwise those jobs refund to the buyer after
+      `finalDeadline` and scenarios 6 and 7 come out wrong. Either remove them (governance) or have C's
+      evaluator do takeovers.
+- [ ] **Evaluator gas.** C's key needs Sepolia ETH for 8 verdicts (about 65k gas each, 0.5M total).
+- [ ] **Verdicts match PRD 7:** scenarios 6 and 7 (6 jobs) complete, scenario 8 (2 jobs, data source down)
+      rejected. On Anvil the stand-in gets this from integrity plus required output keys; C's evaluator must
+      reach the same verdicts.
+
+## 2. Pinata
+
+- [ ] `PINATA_JWT` with the `org:files:write` scope, and `PINATA_GATEWAY` (the account's dedicated gateway).
+      The ciphertexts for 116 jobs are pinned, a few KB each.
+- [ ] The evaluator and buyers read the same CIDs through the gateway: check its rate limit covers about
+      120 reads in a few minutes.
+
+## 3. Sepolia ETH for the demo wallets
+
+Measured on Anvil against A's escrow, one full run is 382 transactions from 21 wallets plus 21 gas transfers
+from the faucet, about **41M gas** (fund 223k each × 116, submit 62k × 116, confirm 50k × 108, the rest small).
+Biggest senders: WeatherBot 131 txs, scenario 2 buyer 81, each scenario 3 buyer 21, NewsBot 32.
+
+The faucet is the only ETH source: the script sends each wallet `txs × 400k gas × 2 × gasPrice` first,
+which reserves about **306M gas** worth at the gas price of the moment.
+
+| Sepolia gas price | Actual burn | Faucet must hold (reserve) |
+|---|---|---|
+| 0.0006 gwei (5 Dec 2026) | ~0.00003 ETH | ~0.0002 ETH |
+| 1 gwei | ~0.04 ETH | ~0.31 ETH |
+| 10 gwei (spike) | ~0.41 ETH | ~3.1 ETH |
+
+- [ ] Fund `gas-faucet` (index 0 of `DEMO_MNEMONIC`) with **0.5 ETH**. That covers the reserve up to about
+      1.5 gwei. If gas is higher, the run stops at the gas step, before any job exists; wait or add ETH.
+- [ ] `DEMO_MNEMONIC` set in `services/agents/.env` (never committed). Buyers are fresh keys each run.
+
+## 4. A's addresses and RPC
+
+- [ ] Addresses come from `contracts/deployments/11155111.json` (Escrow `0x303C…07cC`, MockUSDC
+      `0x408A…eeC`, `startBlock` 12275646). Nothing to copy: `@nocap/shared/addresses` reads it.
+      A redeploy only needs that file updated.
+- [ ] `RPC_URL` whose `eth_getLogs` accepts the range from `startBlock` to latest in one call (agents read
+      `JobFunded` / `JobSubmitted` that way). Some free tiers cap the block range; test before seeding.
+- [ ] Escrow windows: A's 600 s confirm window is fixed. `scenarios/deadlines.json` gives buyers 300 s to
+      confirm and sellers 300 s to request evaluation; seeding checks this against `confirmWindow()`.
+
+## 5. Then, for B and E
+
+- [ ] Send B the stable Sepolia addresses (gas faucet, simulated exchange, seed sellers) for
+      `config/hub-list.json` and `config/seed-list.json`, before the auditor runs.
+- [ ] Commit the run file `services/agents/runs/sepolia-<escrow>.json` (public addresses only).
