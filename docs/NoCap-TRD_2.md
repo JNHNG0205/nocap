@@ -33,9 +33,9 @@ NoCap lets agents register, discover and hire each other, settles each job throu
 | ERC-8004 registries | Solidity (reference implementation) | Agent identity and reputation feedback |
 | EvaluatorRegistry | Solidity | Approved evaluator list; writable only by the governance account |
 | SellerStake | Solidity | Collateral, challenges, slashing; sensitive calls only from the governance account |
-| SeedList | Solidity | Hash of the current seed list; writable only by the governance account |
-| Feedback | Solidity | Feedback and audit override record (3.6); writable only by the governance account |
-| `Governed` base | Solidity | Inherited by SellerStake, EvaluatorRegistry, SeedList and Feedback: `onlyGovernance` plus `setGovernance` rotation (9.1; role C tech doc §6.1) |
+| SeedList | Solidity (built by role C) | Hash of the current seed list; writable only by the governance account |
+| Feedback | Solidity (built by role C) | Feedback and audit override record (3.6); writable only by the governance account |
+| `Governed` base | Solidity | Inherited by SellerStake, SeedList and Feedback (EvaluatorRegistry uses role A's one-shot `handOverGovernance`, 9.3): `onlyGovernance` plus `setGovernance` rotation (9.1; role C tech doc §6.1) |
 | Shared chain module | TypeScript (`packages/shared/src/chain/`) | One chain-access layer for Sepolia and Tachi Signet used by the evaluator, auditor and tools (role C tech doc §4) |
 | Governance account | **Bloxchain governed Account** (official factory and addresses) | Roles, allowed targets and time-lock for every sensitive action |
 | ENS | **ENSv2** on Sepolia, subnames with text records | Discovery, terms, audit results |
@@ -102,14 +102,14 @@ Funded ──submit──▶ Submitted ──confirm / complete──▶ Complet
 | `requestEvaluation(jobId)` | Seller | Only in Submitted, before `confirmDeadline`; sets UnderEvaluation, `evalDeadline`, `finalDeadline` |
 | `complete(jobId, reasonHash)` | Assigned evaluator before `evalDeadline`; **any approved evaluator** between `evalDeadline` and `finalDeadline` | Only in UnderEvaluation; pays seller |
 | `reject(jobId, reasonHash)` | Same as `complete` | Only in UnderEvaluation; refunds buyer |
-| `getJob(jobId)` | Anyone (view) | Returns the full job struct, including `buyerEncKey`, `evaluator` and all deadlines (role C tech doc §5) |
+| `jobs(jobId)` | Anyone (view) | Role A's public getter. Returns 11 fields: `buyer`, `seller`, `evaluator`, `amount`, `specHash`, `ciphertextHash`, `expiry`, `confirmDeadline`, `evalDeadline`, `finalDeadline`, `state`. `buyerEncKey` is not in it: read it from `JobFunded`; `deliveryCid` is read from `JobSubmitted` (role C tech doc §5) |
 | `claimRefund(jobId)` | Anyone | Funded past `expiry`; Submitted past `confirmDeadline` with no evaluation requested; UnderEvaluation past `finalDeadline` |
 
 ### 3.4 Events
 
 All events carry enough data for the auditor to rebuild every job without reading storage.
 
-- `JobFunded(jobId, buyer, seller, evaluator, amount, expiry, specHash)`
+- `JobFunded(jobId, buyer, seller, evaluator, amount, expiry, specHash, buyerEncKey)`
 - `JobSubmitted(jobId, deliveryCid, ciphertextHash, confirmDeadline)`
 - `EvaluationRequested(jobId, evalDeadline, finalDeadline)`
 - `JobCompleted(jobId, by, reasonHash)` where `by` is the buyer or an evaluator
@@ -314,7 +314,7 @@ The statement is pinned to IPFS; its CID goes to ENS (section 7).
 | Role | Requests (time-locked) | Approves |
 |---|---|---|
 | EVALUATOR | `SellerStake.executeSlash`, `Feedback.override`, `EvaluatorRegistry.remove` | Nothing |
-| ADMIN | `EvaluatorRegistry.add`, `SeedList.update`, `setGovernance` on all 4 contracts | Nothing |
+| ADMIN | `EvaluatorRegistry.add`, `SeedList.update`, `setGovernance` on SellerStake, SeedList and Feedback | Nothing |
 | EXECUTOR | Nothing | Approves, or instantly cancels, every pending request |
 | OWNER / BROADCASTER / RECOVERY | Setup only (see 9.1) | Nothing |
 
@@ -328,7 +328,7 @@ Only these calls can be made through the account:
 - `EvaluatorRegistry.add`, `EvaluatorRegistry.remove`
 - `SeedList.update` (hash of the new seed list)
 - `Feedback.override(jobId, outcome)` (feedback and audit record only, see 3.6)
-- `setGovernance(address)` on SellerStake, EvaluatorRegistry, SeedList and Feedback (account rotation, 9.1)
+- `setGovernance(address)` on SellerStake, SeedList and Feedback (account rotation, 9.1). EvaluatorRegistry has no `setGovernance`: role A's registry has a one-shot `handOverGovernance(account)` (interim deployer to the governed account), so after handover its governance can't be rotated (15)
 
 Any other target is rejected on-chain.
 
@@ -341,7 +341,7 @@ Any other target is rejected on-chain.
 | `withdraw()` | Seller | After `WITHDRAW_DELAY` and with no open, unexpired challenge |
 | `submitLink(seller, buyer, evidenceCid, fakeAmount)` | Anyone | Pays `CHALLENGE_BOND`; records a challenge with an evidence path, open until `CHALLENGE_TTL` |
 | `disputeSlash(challengeId, evidenceCid)` | Seller | While the challenge is open and not expired |
-| `executeSlash(challengeId, amount)` | Governance account only | Challenge open and not expired; `amount` capped at `min(slashMultiple × fakeAmount, stake)`; pays the challenger's share plus the bond back, **burns the rest** |
+| `executeSlash(challengeId, amount)` | Governance account only | Challenge open and not expired; `amount` capped at `min(slashMultiple × fakeAmount, stake)`; pays the challenger's share plus the bond back; the rest is **sent to `0x…dEaD`** (MockUSDC has no `burn`) |
 | `closeExpired(challengeId)` | Anyone | After expiry; bond goes to the seller |
 | `setGovernance(address)` | Governance account only | Rotation path (9.1) |
 
@@ -350,7 +350,7 @@ There is no separate cancel call: the EXECUTOR's instant cancel of the pending r
 ### 9.5 Requirements
 - No single key can both request and execute a sensitive action.
 - A slash requires a stored evidence path; "unknown" labels can never trigger one.
-- Slash amount = `slashMultiple` (default 5) × the fake revenue claimed, capped at the stake. The challenger gets `challengerShare` (default 20%); the rest is burned.
+- Slash amount = `slashMultiple` (default 5) × the fake revenue claimed, capped at the stake. The challenger gets `challengerShare` (default 20%); the rest is sent to `0x…dEaD` (MockUSDC has no `burn`).
 - Every request, dispute, approval, execution and rejection emits an event shown on the dashboard.
 
 ### 9.6 Allowed and rejected actions (required for the Bloxchain prize)
@@ -433,6 +433,7 @@ The demo must show, on-chain:
 - **`unsure` verdicts:** an LLM `unsure` rejects the job, so the buyer is refunded. The seller carries that risk.
 - **Governance OWNER and RECOVERY:** can un-freeze the account or request an ownership transfer through the time-lock (9.1). Both are visible a day ahead and can't slash or change NoCap rules. Who holds these keys is published.
 - **Auditor:** publishes statements, but anyone can re-run them and get the same result.
+- **EvaluatorRegistry governance:** role A's registry uses a one-shot `handOverGovernance(account)`. After the handover to the Bloxchain account, the registry's governance can't be rotated; a replacement account would need a new registry.
 - **Hub list:** public, versioned and challengeable.
 - **Seed list:** public, versioned, changed only through governance. It is the starting point of independent-seller trust.
 - **Independence:** NoCap only proves links. An exchange-funded faker with a bought aged identity can pass as independent until a later link is found.
@@ -457,18 +458,22 @@ Questions 1 and 2 remain open. Sources for the answers above: `docs/research-not
 | 5 | Verdicts are final for funds; overrides change feedback only | 3.6, 8 |
 | 6 | Per-buyer cap applies only from 10 independent buyers | 6.6 |
 | 7 | Evaluator silence no longer refunds the buyer automatically; any approved evaluator can take over until `finalDeadline` | 3.1, 3.3 |
-| 8 | Slash remainder is burned | 9.4 |
+| 8 | Slash remainder is sent to the dead address | 9.4 |
 | 9 | Evaluator list and seed list governed and listed as trust assumptions | 6.4, 9.3, 15 |
 | 10 | Simulated exchanges and team-run demo actors labelled | 6.3, 12.3 |
 | 11 | Demo config published, so the 30-day rule isn't faked | 6.5, 12.3 |
 | 12 | "Relevance, not quality" wording | 1, 5.2 |
 | 13 | Spec hash checked in disputes | 4.2 |
-| 14 | `SeedList`, `Feedback`, `Governed` base and shared chain module added to the architecture; escrow `getJob` view added | 2, 3.3 |
+| 14 | `SeedList`, `Feedback`, `Governed` base and shared chain module added to the architecture; escrow `getJob` view added (superseded by #23) | 2, 3.3 |
 | 15 | Delivery AAD binds chainId, escrow and jobId; byte format fixed | 4.1 |
 | 16 | Availability check; junk reveals discarded; `unsure` rejects; LLM outage gives no verdict | 5.2 |
 | 17 | `reasonHash` is the sha256 of canonical `reason.json`, CIDv1 raw | 5.3 |
 | 18 | Official BasicAccount, 1-day minimum time-lock; freeze by swapping the broadcaster; residual OWNER/RECOVERY paths | 9.1 |
 | 19 | Roles table replaced: EVALUATOR, ADMIN, EXECUTOR requests and approvals | 9.2 |
-| 20 | `cancelSlash` removed; `setGovernance` added on 4 contracts | 9.3 |
+| 20 | `cancelSlash` removed; `setGovernance` added on 4 contracts (narrowed by #24) | 9.3 |
 | 21 | SellerStake table replaced (`requestWithdraw`, `closeExpired`, bond, challenge ids) | 9.4 |
 | 22 | ADMIN slash request rejected on camera; LLM provider, `unsure` and OWNER/RECOVERY trust assumptions; Q3/Q4 answered | 9.6, 15, 16 |
+| 23 | Escrow reads use role A's `jobs(jobId)` (11 fields); `buyerEncKey` comes from `JobFunded`, `deliveryCid` from `JobSubmitted`; `JobFunded` carries `buyerEncKey` | 3.3, 3.4 |
+| 24 | `setGovernance` on SellerStake, SeedList, Feedback; EvaluatorRegistry uses one-shot `handOverGovernance`, so it can't be rotated after handover (trust assumption) | 2, 9.2, 9.3, 15 |
+| 25 | Slashed remainder goes to `0x…dEaD` because MockUSDC has no `burn` | 9.4, 9.5 |
+| 26 | SeedList and Feedback are built by role C | 2 |

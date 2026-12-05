@@ -109,13 +109,13 @@ Canonical bytes: keys sorted at every depth, no whitespace, UTF-8. Every number 
   "checks": {
     "availability": { "ok": true,  "cid": "…", "ciphertextHash": "0x…" },
     "integrity":    { "ok": true,  "specHash": "0x…", "ciphertextHash": "0x…" } | null,
-    "format":       { "ok": true,  "errors": [ { "instancePath": "/tempC", "keyword": "type", "message": "must be number" } ] } | null,
+    "format":       { "ok": true,  "errors": [ { "schemaPath": "#/properties/tempC/type", "keyword": "type", "message": "must be number" } ] } | null,
     "relevance":    { "verdict": "pass"|"fail"|"unsure", "reason": "…", "model": "…", "promptVersion": "0x…", "raw": "…" } | null
   }
 }
 ```
 - A check that never ran is `null`.
-- Format errors keep only `instancePath`, `keyword` and `message`. No `data` field is allowed, because it would leak plaintext.
+- Format errors keep only `schemaPath` (the failing rule in the seller's public schema), `keyword` and `message`. `instancePath` is not recorded because it can name buyer-only deliverable keys, and no `data` field is allowed because it would leak plaintext. For keywords whose Ajv text can embed an instance key (`propertyNames`, `additionalProperties`, `unevaluatedProperties`, `patternProperties`, `dependencies`, `dependentRequired`) the message is fixed text, `<keyword> rule failed`. Decision: schemaPath instead of instancePath.
 - `relevance.raw` is the model's JSON reply only. The prompt (§8.5) tells the model not to quote the deliverable.
 - `reasonHash = sha256(canonical bytes)`.
 - `cid = CIDv1(codec raw 0x55, multihash(sha2-256 0x12, 32 B, reasonHash))`, base32 (`bafkrei…`).
@@ -164,28 +164,26 @@ Compared with the interface you proposed, I added `latestBlock` (the watcher nee
 
 ---
 
-## §5 Escrow ABI the evaluator depends on (A owns it; provisional until A publishes)
+## §5 Escrow ABI the evaluator depends on (role A's deployed `contracts/src/Escrow.sol`)
 
 ```solidity
-enum JobState { Funded, Submitted, UnderEvaluation, Completed, Rejected, Refunded }   // uint8 0..5
-struct Job {
-  address buyer; address seller; address evaluator; uint256 amount; bytes32 specHash;
-  bytes buyerEncKey; string deliveryCid; bytes32 ciphertextHash;
-  uint64 expiry; uint64 confirmDeadline; uint64 evalDeadline; uint64 finalDeadline; JobState state;
-}
-function getJob(uint256 jobId) external view returns (Job memory);            // ← ask A to add
+enum State { None, Funded, Submitted, UnderEvaluation, Completed, Rejected, Refunded }   // uint8 0..6
+mapping(uint256 => Job) public jobs;   // public getter `jobs(jobId)`, 11 fields, in this order:
+// buyer, seller, evaluator, amount, specHash, ciphertextHash,
+// expiry, confirmDeadline, evalDeadline, finalDeadline, state
 function complete(uint256 jobId, bytes32 reasonHash) external;
 function reject(uint256 jobId, bytes32 reasonHash) external;
+event JobFunded(uint256 indexed jobId, address indexed buyer, address indexed seller, address evaluator,
+                uint256 amount, uint64 expiry, bytes32 specHash, bytes buyerEncKey);
+event JobSubmitted(uint256 indexed jobId, string deliveryCid, bytes32 ciphertextHash, uint64 confirmDeadline);
 event EvaluationRequested(uint256 indexed jobId, uint64 evalDeadline, uint64 finalDeadline);
+event JobCompleted(uint256 indexed jobId, address indexed by, bytes32 reasonHash);
+event JobRejected(uint256 indexed jobId, address indexed evaluator, bytes32 reasonHash);
+event JobRefunded(uint256 indexed jobId, RefundReason reason);
 ```
-- The rest comes from TRD 3.3/3.4 unchanged.
-- **Asks to A:**
-  - `getJob`;
-  - `jobId` indexed in `EvaluationRequested`;
-  - "evaluator is never a party", checked in `fund`;
-  - demo windows `evalDeadline = request + 10 min` and `finalDeadline = request + 20 min`;
-  - `MockUSDC.burn(uint256)` burning from `msg.sender`;
-  - `EvaluatorRegistry`, `SeedList` and `Feedback` inheriting `Governed`. On Tachi they're deployed with a fixed governance (the deployer) and never rotated.
+- `buyerEncKey` and `deliveryCid` are not in storage and not in `jobs()`. Read `buyerEncKey` from `JobFunded` and `deliveryCid` from `JobSubmitted`.
+- The ABI subset the evaluator uses is `packages/shared/src/abi/escrow.ts` (`escrowAbi`), checked against `forge inspect` output by `test/abi.test.ts`.
+- The rest comes from TRD 3.3/3.4. Decision: `jobs()` replaces `getJob` (TRD 3.3).
 
 ---
 
@@ -242,14 +240,37 @@ uint256 public nextChallengeId;
 | `withdraw()` | seller | request exists (`NoWithdrawRequest`), `now ≥ readyAt` (`WithdrawNotReady(readyAt)`), `openChallenges==0` (`OpenChallenges(count)`) | pays `min(req.amount, stakeOf)`, deletes the request | `Withdrawn(seller, paid)` |
 | `submitLink(address seller, address buyer, string evidenceCid, uint256 fakeAmount)` | anyone | `stakeOf[seller]>0` (`NoStake`), `bytes(evidenceCid).length>0` (`EmptyEvidence`), `fakeAmount>0` | pulls `challengeBond`, creates challenge Open with `expiresAt = now + challengeTtl`, `openChallenges++` | `LinkSubmitted(id, seller, buyer, challenger, fakeAmount, evidenceCid, expiresAt)` |
 | `disputeSlash(uint256 id, string evidenceCid)` | that challenge's seller | `NotChallengeSeller`, Open (`ChallengeNotOpen`), `now < expiresAt` (`ChallengeIsExpired`), `EmptyEvidence` | none | `SlashDisputed(id, seller, evidenceCid)` |
-| `executeSlash(uint256 id, uint256 amount)` | `onlyGovernance` | Open, not expired, `amount>0`, `amount ≤ slashMultiple × fakeAmount` (`AmountExceedsCap(amount, cap)`), `stakeOf[seller]>0` (`NoStake`) | `slashed = min(amount, stakeOf)`, `reward = slashed × bps / 10_000`, `stakeOf -= slashed`, pay `reward + bond` to challenger, `token.burn(slashed − reward)`, status Executed, `openChallenges--` | `SlashExecuted(id, seller, buyer, challenger, slashed, reward, burned)` |
+| `executeSlash(uint256 id, uint256 amount)` | `onlyGovernance` | Open, not expired, `amount>0`, `amount ≤ slashMultiple × fakeAmount` (`AmountExceedsCap(amount, cap)`), `stakeOf[seller]>0` (`NoStake`) | `slashed = min(amount, stakeOf)`, `reward = slashed × bps / 10_000`, `stakeOf -= slashed`, pay `reward + bond` to challenger, `token.transfer(BURN, slashed − reward)` (skipped when 0; `TransferFailed` on a false return), status Executed, `openChallenges--` | `SlashExecuted(id, seller, buyer, challenger, slashed, reward, burned)` |
 | `closeExpired(uint256 id)` | anyone | Open, `now ≥ expiresAt` (`ChallengeNotExpired`) | status Expired, bond to seller, `openChallenges--` | `ChallengeExpired(id, seller, bond)` |
 | `setGovernance(address)` | inherited | | | |
 
 - **My call:** `executeSlash` clamps to the remaining stake instead of reverting. If two slashes are pending, executing the first must not make the second fail after its 1-day wait. The result still respects the spec's `amount ≤ min(5 × fake, stake)`.
 - `withdraw` counts expired-but-unclosed challenges as open. The seller calls `closeExpired` first, and gets the bond for doing it.
 
-`IBurnableERC20` is `IERC20` (`transfer`, `transferFrom`, `balanceOf`, `decimals`) plus `burn(uint256 amount)`, which burns from `msg.sender`.
+`BURN` is `address public constant BURN = 0x000000000000000000000000000000000000dEaD`. Role A's `MockUSDC` has no `burn`, so the slashed remainder goes to BURN and the `SlashExecuted.burned` field is the amount sent there (TRD 9.4). State is written before the external transfers.
+
+`IBurnableERC20` is just `IERC20` (`transfer`, `transferFrom`, `balanceOf`, `decimals`). The name is kept; `burn` was removed.
+
+### §6.3 `SeedList` and `Feedback` (role C, both `is Governed`)
+```solidity
+contract SeedList is Governed {
+  bytes32 public seedListHash;
+  uint64  public version;
+  event SeedListUpdated(uint64 version, bytes32 previousHash, bytes32 newHash);
+  error ZeroHash();
+  function update(bytes32 newHash) external onlyGovernance;   // zero hash reverts; version++; emits SeedListUpdated
+}
+contract Feedback is Governed {
+  struct Override { uint8 outcome; uint64 overriddenAt; }
+  mapping(uint256 => Override) public overrides;               // by jobId
+  event FeedbackOverridden(uint256 indexed jobId, uint8 outcome);
+  error BadOutcome();
+  function override(uint256 jobId, uint8 outcome) external onlyGovernance;   // 1 = Completed, 2 = Rejected, else BadOutcome
+}
+```
+- `SeedList.update` is the only writer of `seedListHash`. The first update gives `version = 1` and `previousHash = 0x0`.
+- `Feedback.override` stores `{outcome, overriddenAt = block.timestamp}` and emits `FeedbackOverridden`. It never moves funds and never touches Escrow state (TRD 3.6; invariant 2).
+- Both inherit `Governed` (§6.1), so both get `setGovernance`.
 
 ---
 
@@ -286,9 +307,9 @@ type PermissionPlan  = { functions: FunctionReg[]; whitelist: { selector: Hex; t
 | EvaluatorRegistry | `remove(address)` | EVALUATOR |
 | EvaluatorRegistry | `add(address)` | ADMIN |
 | SeedList | `update(bytes32)` | ADMIN |
-| all four | `setGovernance(address)` | ADMIN |
+| SellerStake, SeedList, Feedback | `setGovernance(address)` | ADMIN |
 
-`setGovernance` has one selector, registered once and whitelisted on 4 targets.
+`setGovernance` has one selector, registered once and whitelisted on 3 targets: SellerStake, SeedList and Feedback. `EvaluatorRegistry` is role A's contract with a one-shot `handOverGovernance(account)`: after the handover to the governed account, the registry's governance can't be rotated (TRD 9.3, 15). It has no `setGovernance`, so it is not a `setGovernance` target.
 
 **Grants.** Each one is applied to the **target selector and its handler selector**:
 
@@ -316,7 +337,7 @@ Invariants that `buildPermissionPlan` must uphold (unit-tested):
    - Finish with `flowReadiness` for every selector.
 3. **Freeze.** The owner calls `updateBroadcasterRequest(0x000000000000000000000000000000000000dEaD, broadcaster)`. After the time-lock, the owner calls `updateBroadcasterDelayedApproval(txId)`.
 4. **Use.** `requestCall` → `executeWithTimeLock(target, 0, selector, params, gasLimit, operationType)` → txId. Then `approve(txId)` → `approveTimeLockExecution`, or `cancel(txId)` → `cancelTimeLockExecution`.
-5. **Rotate.** Mint a new account and configure it, then ADMIN requests `setGovernance(new)` on each target and EXECUTOR approves after the lock.
+5. **Rotate.** Mint a new account and configure it, then ADMIN requests `setGovernance(new)` on each of SellerStake, SeedList and Feedback, and EXECUTOR approves after the lock. The EvaluatorRegistry can't be rotated (§7.2).
 
 ### §7.4 Keys (all EOAs, all distinct, each held by a named teammate and recorded in `deployments/sepolia.json` by address only)
 
@@ -342,7 +363,7 @@ Keys live in `.env` (gitignored). Only `.env.example` with empty values is commi
 | ADMIN requests `executeSlash` | `NoPermission(adminWallet)` |
 | EVALUATOR requests `executeSlash` on a non-whitelisted SellerStake | `TargetNotWhitelisted` (at request or approve, whichever Bloxchain checks first; the test records which) |
 | Config batch after the freeze | Reverts in broadcaster validation (`msg.sender` isn't a broadcaster) |
-| Mint with `timeLockPeriodSec < 86400` | `InvalidTimeLockPeriod` |
+| Mint with `timeLockPeriodSec < 86400` | Reverts at the factory as `OperationFailed`; the inner `InvalidTimeLockPeriod` is visible in the call trace |
 
 ---
 
@@ -371,9 +392,10 @@ Shared types:
 type JobKey   = { chainId: bigint; escrow: Hex; jobId: bigint }
 type JobView  = JobKey & { buyerEncKey: Hex; specHash: Hex; ciphertextHash: Hex; deliveryCid: string;
                 assignedEvaluator: Hex; evalDeadline: bigint; finalDeadline: bigint; state: number }
+// JobView is built from `jobs(jobId)` plus the JobFunded (buyerEncKey) and JobSubmitted (deliveryCid) logs (§5).
 type Reveal   = { request: string; agentContext: string; deliverable: string; ephPriv: Hex; nonce: Hex }
 type RevealCheck = { ok: true } | { ok: false; reason: 'bad-input' | 'spec-hash-mismatch' | 'ciphertext-mismatch' }
-type FormatCheck = { ok: true } | { ok: false; errors: { instancePath: string; keyword: string; message: string }[] }
+type FormatCheck = { ok: true } | { ok: false; errors: { schemaPath: string; keyword: string; message: string }[] }
 type JudgeResult = { verdict: 'pass' | 'fail' | 'unsure'; reason: string; raw: string; model: string; promptVersion: Hex }
 type Judge    = (request: string, deliverable: string) => Promise<JudgeResult>   // throws LlmUnavailableError on outage
 type RejectCode = 'NO_VALID_REVEAL' | 'UNAVAILABLE' | 'FORMAT' | 'RELEVANCE_FAIL' | 'RELEVANCE_UNSURE'
@@ -466,7 +488,7 @@ CREATE TABLE IF NOT EXISTS reveals (
 - After a verdict transaction succeeds, the evaluator sets `deliverable`, `eph_priv` and `request` to NULL (privacy).
 
 ### §8.8 Verdict sending (`sendVerdict`)
-1. Re-read `getJob`. If the state isn't UnderEvaluation, mark the job `done` and send nothing.
+1. Re-read `jobs(jobId)`. If the state isn't UnderEvaluation, mark the job `done` and send nothing.
 2. Encode the reason, then `ipfs.putRaw(bytes)`. Assert the returned CID equals `reasonCid(sha256(bytes))`.
 3. `chain.send(escrow, encode(complete|reject, jobId, reasonHash), signer)`.
 4. Store `verdict_tx` and purge the plaintext.
@@ -526,7 +548,7 @@ The seller tool (D) reads the evaluator URL from `packages/shared/src/config.ts`
 ## §10 Cross-team asks (send these to A, B, D, E)
 | To | Ask |
 |---|---|
-| A | §5: `getJob`, indexed `jobId`, party check, demo windows, `MockUSDC.burn`, `Governed` on three contracts, `evm_version cancun` in `foundry.toml`, register the **Tachi-derived** evaluator addresses in Tachi's registry |
+| A | §5: `jobs()` (done), indexed `jobId`, party check, demo windows (`MockUSDC.burn` dropped: slash sends to 0x…dEaD), `Governed` on three contracts, `evm_version cancun` in `foundry.toml`, register the **Tachi-derived** evaluator addresses in Tachi's registry |
 | B | Read `SlashExecuted` to correct real revenue. Use `ChainClient.getLogs` on Tachi |
 | D | §3.1 vectors, §3.2, §3.3, §8.6 (retry on 409), `EVALUATOR_URL` |
 | E | §3.3 shape in the `agent-context` record, `SlashExecuted` triggers subname prune |
