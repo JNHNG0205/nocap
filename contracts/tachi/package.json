@@ -14,6 +14,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
+    "@nocap/shared": "workspace:*",
     "@tachibtc/tachi-sdk-ts": "0.3.0",
     "@tachibtc/taurus-vault-core": "0.4.1",
     "@tachibtc/taurus-wallet-aggregator": "0.4.5",

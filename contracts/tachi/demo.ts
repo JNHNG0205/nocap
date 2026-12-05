@@ -17,7 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { x25519 } from "@noble/curves/ed25519.js";
-import { encrypt } from "./delivery.ts";
+import { evaluate, makeDelivery, specHashOf } from "./delivery.ts";
 import { CID } from "multiformats/cid";
 import * as raw from "multiformats/codecs/raw";
 import { sha256 } from "multiformats/hashes/sha2";
@@ -134,7 +134,7 @@ const requests = ["Forecast for Singapore on 2026-12-06", "Forecast for London o
 await step("buyer approves escrow for 2 mUSDC", buyer, { abi: abi.usdc, to: D.MockUSDC, fn: "approve", args: [D.Escrow, 2_000_000n] });
 const jobs: { id: bigint; request: string; specHash: Hex; evaluator: Address }[] = [];
 for (const request of requests) {
-  const specHash = keccak256(concat([toBytes(request), toBytes(agentContext)]));
+  const specHash = specHashOf(request, agentContext);
   const s = await step(`hire WeatherBot: "${request}" ($1)`, buyer, {
     abi: abi.escrow, to: D.Escrow, fn: "fund", args: [seller, 1_000_000n, BigInt(now + 3600), specHash, toHex(buyerEncPub)],
   });
@@ -151,17 +151,12 @@ const deliveries = [
   { location: "Singapore", date: "2026-12-06", tempC: 31 },
   { error: "upstream weather API unavailable" },
 ];
-const reveals: { plaintext: Uint8Array; ephPriv: Uint8Array; nonce: Uint8Array; ciphertextHash: Hex }[] = [];
+const reveals: (Awaited<ReturnType<typeof makeDelivery>>)[] = [];
 for (const [i, job] of jobs.entries()) {
-  const plaintext = toBytes(JSON.stringify(deliveries[i]));
-  const ephPriv = x25519.utils.randomSecretKey();
-  const nonce = new Uint8Array(randomBytes(24));
-  const ciphertext = encrypt(plaintext, buyerEncPub, ephPriv, nonce);
-  const cid = CID.createV1(raw.code, await sha256.digest(ciphertext)).toString();
-  writeFileSync(join(OUT, `${cid}.bin`), ciphertext);
-  const ciphertextHash = keccak256(ciphertext);
-  reveals.push({ plaintext, ephPriv, nonce, ciphertextHash });
-  await step(`WeatherBot delivers job #${job.id} (encrypted, ${cid.slice(0, 12)}…)`, weatherBot, { abi: abi.escrow, to: D.Escrow, fn: "submit", args: [job.id, cid, ciphertextHash] });
+  const d = await makeDelivery(deliveries[i], buyerEncPub, { chainId: BigInt(EVM_CHAIN_ID), escrow: D.Escrow, jobId: job.id });
+  writeFileSync(join(OUT, `${d.cid}.bin`), d.ciphertext);
+  reveals.push(d);
+  await step(`WeatherBot delivers job #${job.id} (encrypted, ${d.cid.slice(0, 12)}…)`, weatherBot, { abi: abi.escrow, to: D.Escrow, fn: "submit", args: [job.id, d.cid, d.ciphertextHash] });
 }
 
 // ---------- 5. buyer doesn't confirm; seller asks for evaluation ----------
@@ -172,14 +167,11 @@ for (const job of jobs) {
 
 // ---------- 6. evaluator: integrity + format (TRD 4.2, 5.2 steps 1-2), then complete or reject ----------
 
-const schema = JSON.parse(agentContext).outputSchema as { required: string[] };
 for (const [i, job] of jobs.entries()) {
-  const r = reveals[i];
-  const specOk = keccak256(concat([toBytes(job.request), toBytes(agentContext)])) === job.specHash;
-  const cipherOk = keccak256(encrypt(r.plaintext, buyerEncPub, r.ephPriv, r.nonce)) === r.ciphertextHash;
-  const body = JSON.parse(new TextDecoder().decode(r.plaintext));
-  const formatOk = schema.required.every((k) => k in body);
-  const pass = specOk && cipherOk && formatOk;
+  const d = reveals[i];
+  const v = evaluate({ request: job.request, agentContext, specHash: job.specHash, ciphertextHash: d.ciphertextHash, buyerEncPub, job: { chainId: BigInt(EVM_CHAIN_ID), escrow: D.Escrow, jobId: job.id }, reveal: d.reveal });
+  const { specHash: specOk, ciphertextHash: cipherOk, format: formatOk } = v.checks;
+  const pass = v.pass;
   const reason = { jobId: String(job.id), checks: { specHash: specOk, ciphertextHash: cipherOk, format: formatOk }, verdict: pass ? "complete" : "reject", evaluator: "scripted deterministic checks (demo)" };
   const reasonJson = JSON.stringify(reason);
   writeFileSync(join(OUT, `reason-job-${job.id}.json`), reasonJson);

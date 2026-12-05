@@ -152,7 +152,7 @@ for (const request of requests) {
 const bodies = [{ location: "Singapore", date: "2026-12-06", tempC: 31 }, { error: "upstream weather API unavailable" }];
 const deliveries = [];
 for (const [i, job] of jobs.entries()) {
-  const d = await makeDelivery(bodies[i], buyerEncPub);
+  const d = await makeDelivery(bodies[i], buyerEncPub, { chainId: 11155111n, escrow: D.Escrow, jobId: job.id });
   deliveries.push(d);
   await step(`WeatherBot delivers job #${job.id} (encrypted, ${d.cid.slice(0, 12)}…)`, weatherBot, { abi: abi.escrow, to: D.Escrow, fn: "submit", args: [job.id, d.cid, d.ciphertextHash] });
 }
@@ -165,7 +165,7 @@ for (const job of jobs) await step(`WeatherBot requests evaluation of job #${job
 
 for (const [i, job] of jobs.entries()) {
   const d = deliveries[i];
-  const verdict = evaluate({ request: job.request, agentContext, specHash: job.specHash, ciphertextHash: d.ciphertextHash, buyerEncPub, reveal: d.reveal });
+  const verdict = evaluate({ request: job.request, agentContext, specHash: job.specHash, ciphertextHash: d.ciphertextHash, buyerEncPub, job: { chainId: 11155111n, escrow: D.Escrow, jobId: job.id }, reveal: d.reveal });
   const assigned = evaluators.find((e) => e.account.address === job.evaluator);
   if (!assigned) throw new Error(`job #${job.id} evaluator ${job.evaluator} is not one of ours`);
   const reasonHash = keccak256(toBytes(JSON.stringify({ jobId: String(job.id), ...verdict, evaluator: "scripted deterministic checks (demo)" })));
