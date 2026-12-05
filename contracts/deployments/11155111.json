@@ -1,0 +1,12 @@
+{
+  "Escrow": "0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC",
+  "EvaluatorRegistry": "0xB5B576E274951eC482254b32f3Fe7AF70614a222",
+  "MockUSDC": "0x408Aabc54d67f6909fa6043eD8Ef503a09b8aeeC",
+  "chainId": 11155111,
+  "evaluators": [
+    "0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc",
+    "0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A"
+  ],
+  "governance": "0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+  "startBlock": 12275646
+}

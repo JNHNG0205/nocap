@@ -4,5 +4,20 @@ test = "test"
 script = "script"
 out = "out"
 libs = ["lib"]
-solc = "0.8.30"
-evm_version = "cancun"
+# Matches the official ERC-8004 build (needs via-IR). shanghai avoids Cancun opcodes,
+# which Tachi SatVM may not support (TRD 16 Q3).
+solc_version = "0.8.24"
+evm_version = "shanghai"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+fs_permissions = [{ access = "read-write", path = "./deployments" }]
+
+# Fast local loop. Run `FOUNDRY_PROFILE=deep forge test` before deploying.
+[invariant]
+runs = 32
+depth = 200
+
+[profile.deep.invariant]
+runs = 256
+depth = 500

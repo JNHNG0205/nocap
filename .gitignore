@@ -8,3 +8,5 @@ dist/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+contracts/tachi/.fund-state.json
+contracts/tachi/demo-out/
