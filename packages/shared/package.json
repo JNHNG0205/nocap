@@ -13,6 +13,7 @@
     "typescript": "^5.9.3"
   },
   "exports": {
+    ".": "./src/index.ts",
     "./ens": "./src/ens/index.ts"
   },
   "scripts": {
