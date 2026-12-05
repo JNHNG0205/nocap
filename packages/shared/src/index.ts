@@ -1,3 +1,5 @@
 export type { Hex } from 'viem'
 export * from './crypto/delivery.js'
 export * from './crypto/spec-hash.js'
+export * from './agent-context.js'
+export * from './reason.js'
