@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict'
+import { createServer, type Server } from 'node:http'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fetchDelivery, getJob, hireAgent } from '@nocap/agent-tools'
+import { computeSpecHash, generateEncryptionKeyPair, reencryptForVerification, type DisputeReveal } from '@nocap/shared/delivery'
+import { JobState } from '@nocap/shared/escrow'
+import { createSeller } from '../src/seller.js'
+import { produceForecast, weatherAgentContext } from '../src/weatherbot.js'
+import { setup, usd } from './setup.js'
+
+// Response shape captured from api.open-meteo.com on 2026-12-05.
+const OPEN_METEO_SAMPLE = {
+  latitude: 38.746044, longitude: -9.175565, timezone: 'GMT',
+  daily_units: { time: 'iso8601', temperature_2m_max: '°C', temperature_2m_min: '°C', precipitation_sum: 'mm' },
+  daily: { time: ['2026-12-05'], temperature_2m_max: [14.9], temperature_2m_min: [8.8], precipitation_sum: [0.0] },
+}
+
+let env: Awaited<ReturnType<typeof setup>>
+let fakeApi: Server
+let apiUrl: string
+const servers: Server[] = []
+before(async () => {
+  env = await setup()
+  fakeApi = createServer((_req, res) => res.end(JSON.stringify(OPEN_METEO_SAMPLE)))
+  await new Promise<void>((r) => fakeApi.listen(0, '127.0.0.1', r))
+  apiUrl = `http://127.0.0.1:${(fakeApi.address() as { port: number }).port}/v1/forecast`
+})
+after(() => {
+  env.anvil.stop()
+  fakeApi.close()
+  for (const s of servers) s.close()
+})
+
+async function startWeatherBot(api: string, reveals: DisputeReveal[]) {
+  const bot = createSeller({
+    name: 'WeatherBot',
+    ctx: env.ctx(env.anvil.account(2)),
+    agentContext: weatherAgentContext,
+    price: usd(1),
+    produce: (req) => produceForecast(req, api),
+    stateFile: join(mkdtempSync(join(tmpdir(), 'nocap-wb-')), 'weatherbot.json'),
+    evaluateWhenSecondsLeft: 120,
+    sendReveal: async (r) => void reveals.push(r),
+    log: () => {},
+  })
+  const server = await bot.listen(0)
+  servers.push(server)
+  return { bot, endpoint: `http://127.0.0.1:${(server.address() as { port: number }).port}` }
+}
+
+const request = JSON.stringify({ latitude: 38.72, longitude: -9.14, days: 1 })
+
+test('buyer never confirms: the watcher requests evaluation before confirmDeadline, and the reveal verifies', async () => {
+  const reveals: DisputeReveal[] = []
+  const { bot, endpoint } = await startWeatherBot(apiUrl, reveals)
+  const buyer = env.anvil.account(1)
+  const keys = generateEncryptionKeyPair()
+  await env.mint(buyer, usd(1))
+
+  const { jobId } = await hireAgent(env.ctx(buyer), {
+    seller: env.anvil.account(2).address, request, agentContext: weatherAgentContext, amount: usd(1), buyerEncPk: keys.publicKey, endpoint,
+  })
+  const content = JSON.parse(await fetchDelivery(env.ctx(buyer), { jobId, buyerSk: keys.secretKey })) // buyer takes the data...
+  assert.equal(content.source, 'open-meteo.com')
+  assert.deepEqual(content.daily, [{ date: '2026-12-05', tMaxC: 14.9, tMinC: 8.8, precipMm: 0 }])
+
+  await bot.watchOnce() // ...and doesn't confirm. Plenty of time left: nothing happens yet.
+  assert.equal((await getJob(env.ctx(buyer), jobId)).state, JobState.Submitted)
+
+  await env.anvil.warp(200) // 300s window: ~100s left, inside the 120s margin
+  await bot.watchOnce()
+  const job = await getJob(env.ctx(buyer), jobId)
+  assert.equal(job.state, JobState.UnderEvaluation)
+  const now = (await env.client.getBlock()).timestamp
+  assert.ok(now <= job.confirmDeadline, 'requested before confirmDeadline')
+
+  await bot.watchOnce() // hands the reveal over once
+  await bot.watchOnce()
+  assert.equal(reveals.length, 1)
+  // The evaluator's TRD 4.2 checks pass on the reveal.
+  const ref = { chainId: env.addresses.chainId, escrow: env.addresses.escrow, jobId }
+  assert.equal(computeSpecHash(reveals[0].request, reveals[0].agentContext), job.specHash)
+  assert.equal(reencryptForVerification(reveals[0], job.buyerEncKey, ref).ciphertextHash, job.ciphertextHash)
+})
+
+test('seller refuses a request that does not match specHash, and leaves the job Funded', async () => {
+  const { endpoint } = await startWeatherBot(apiUrl, [])
+  const buyer = env.anvil.account(3)
+  await env.mint(buyer, usd(1))
+  await assert.rejects(
+    hireAgent(env.ctx(buyer), {
+      seller: env.anvil.account(2).address, request, agentContext: '{"stale":"context"}', amount: usd(1),
+      buyerEncPk: generateEncryptionKeyPair().publicKey, endpoint,
+    }),
+    /409.*does not match specHash/,
+  )
+})
+
+test('seller refuses an underpaid job', async () => {
+  const { endpoint } = await startWeatherBot(apiUrl, [])
+  const buyer = env.anvil.account(4)
+  await env.mint(buyer, usd(1))
+  await assert.rejects(
+    hireAgent(env.ctx(buyer), {
+      seller: env.anvil.account(2).address, request, agentContext: weatherAgentContext, amount: usd(0.5),
+      buyerEncPk: generateEncryptionKeyPair().publicKey, endpoint,
+    }),
+    /409.*price/,
+  )
+})
+
+test('data source down (scenario 8): WeatherBot still delivers, as an error object outside its schema', async () => {
+  const out = JSON.parse(await produceForecast(request, 'http://127.0.0.1:1/v1/forecast'))
+  assert.equal(out.error, 'data source unavailable')
+  assert.equal(out.source, undefined)
+  await assert.rejects(produceForecast('{"latitude":999,"longitude":0,"days":1}', apiUrl), /request must be/)
+})

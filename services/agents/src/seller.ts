@@ -1,0 +1,139 @@
+// A demo seller agent: takes job requests over HTTP, delivers through the escrow, and runs the
+// evaluation watcher. All demo sellers are team-run test actors (CLAUDE.md invariant 7).
+//
+// Request flow (agreed with the team): the buyer funds a job, then POSTs the request plaintext to
+// `/jobs/:jobId/request`. The seller only works if the request and its own agent-context hash to
+// the on-chain specHash, so no authentication is needed.
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { createServer, type Server } from 'node:http'
+import { deliver, getJob, requestEvaluation, type ToolContext } from '@nocap/agent-tools'
+import { computeSpecHash, type DisputeReveal } from '@nocap/shared/delivery'
+import { JobState } from '@nocap/shared/escrow'
+
+export type SellerConfig = {
+  name: string
+  ctx: ToolContext
+  /** Exact agent-context record string (TRD 7.2); specHash is computed over it. */
+  agentContext: string
+  /** Minimum job amount, in token units. */
+  price: bigint
+  /** Produces the deliverable for a request. Throw to refuse the job. */
+  produce: (request: string) => Promise<string>
+  /** Where delivered jobs and their dispute reveals are kept (contains secrets; gitignored). */
+  stateFile: string
+  /** The watcher requests evaluation once this many seconds or fewer are left before confirmDeadline. */
+  evaluateWhenSecondsLeft: number
+  /** Hands the reveal to the evaluator after requestEvaluation (TRD 4.2). TODO(C): the evaluator's intake. */
+  sendReveal: (reveal: DisputeReveal) => Promise<void>
+  log?: (msg: string) => void
+}
+
+type Delivered = Omit<DisputeReveal, 'jobId'> & { cid: string; status: 'submitted' | 'evaluation-requested' | 'revealed' | 'settled' }
+type SellerState = Record<string, Delivered>
+
+export class RefusedError extends Error {}
+
+export function createSeller(cfg: SellerConfig) {
+  const log = cfg.log ?? ((m: string) => console.log(`[${cfg.name}] ${m}`))
+  const me = cfg.ctx.wallet.account.address.toLowerCase()
+
+  const load = (): SellerState => (existsSync(cfg.stateFile) ? JSON.parse(readFileSync(cfg.stateFile, 'utf8')) : {})
+  const save = (s: SellerState) => {
+    mkdirSync(dirname(cfg.stateFile), { recursive: true })
+    writeFileSync(cfg.stateFile, JSON.stringify(s, null, 2))
+  }
+
+  /** Check the job on-chain, produce, deliver, and keep the reveal. */
+  async function handleRequest(jobId: bigint, request: string) {
+    const job = await getJob(cfg.ctx, jobId)
+    if (job.seller.toLowerCase() !== me) throw new RefusedError(`job ${jobId} is not for ${cfg.name}`)
+    if (job.state !== JobState.Funded) throw new RefusedError(`job ${jobId} is not Funded`)
+    if (job.amount < cfg.price) throw new RefusedError(`job ${jobId} pays ${job.amount}, price is ${cfg.price}`)
+    if (computeSpecHash(request, cfg.agentContext) !== job.specHash) throw new RefusedError(`job ${jobId}: request does not match specHash`)
+    const deliverable = await cfg.produce(request)
+    const d = await deliver(cfg.ctx, { jobId, content: deliverable })
+    const s = load()
+    s[jobId.toString()] = { request, agentContext: cfg.agentContext, deliverable, ephSk: d.ephSk, nonce: d.nonce, cid: d.cid, status: 'submitted' }
+    save(s)
+    log(`delivered job ${jobId} (${d.cid})`)
+    return { jobId: jobId.toString(), cid: d.cid, txHash: d.txHash }
+  }
+
+  /** One watcher pass: request evaluation for every submitted job the buyer hasn't confirmed in time. */
+  async function watchOnce() {
+    const s = load()
+    const now = (await cfg.ctx.client.getBlock()).timestamp
+    for (const [id, d] of Object.entries(s)) {
+      if (d.status === 'settled') continue
+      const jobId = BigInt(id)
+      const job = await getJob(cfg.ctx, jobId)
+      if (job.state === JobState.Submitted && d.status === 'submitted') {
+        const left = job.confirmDeadline - now
+        if (left < 0n) {
+          log(`job ${id}: confirmDeadline passed before evaluation was requested`)
+        } else if (left <= BigInt(cfg.evaluateWhenSecondsLeft)) {
+          await requestEvaluation(cfg.ctx, { jobId })
+          d.status = 'evaluation-requested'
+          save(s)
+          log(`job ${id}: buyer didn't confirm, evaluation requested (${left}s left)`)
+        }
+      }
+      if (job.state === JobState.UnderEvaluation && d.status === 'evaluation-requested') {
+        const { cid: _cid, status: _status, ...reveal } = d
+        await cfg.sendReveal({ jobId, ...reveal })
+        d.status = 'revealed' // sent once; a failed send is retried on the next pass
+        save(s)
+      }
+      if (job.state >= JobState.Completed) {
+        d.status = 'settled'
+        save(s)
+      }
+    }
+  }
+
+  function listen(port: number): Promise<Server> {
+    const server = createServer(async (req, res) => {
+      const reply = (code: number, body: unknown) => {
+        res.writeHead(code, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(body))
+      }
+      const m = req.method === 'POST' && req.url?.match(/^\/jobs\/(\d+)\/request$/)
+      if (!m) return reply(404, { error: 'POST /jobs/:jobId/request' })
+      let body = ''
+      for await (const chunk of req) {
+        body += chunk
+        if (body.length > 64_000) return reply(413, { error: 'request too large' })
+      }
+      try {
+        const { request } = JSON.parse(body)
+        if (typeof request !== 'string') return reply(400, { error: 'body must be {"request": string}' })
+        reply(200, await handleRequest(BigInt(m[1]), request))
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        log(`refused: ${msg}`)
+        reply(e instanceof RefusedError ? 409 : 500, { error: msg })
+      }
+    })
+    return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)))
+  }
+
+  /** Runs watchOnce every `ms` until stopped. */
+  function startWatcher(ms: number) {
+    let busy = false
+    const t = setInterval(async () => {
+      if (busy) return
+      busy = true
+      try {
+        await watchOnce()
+      } catch (e) {
+        log(`watcher error: ${e instanceof Error ? e.message : e}`)
+      } finally {
+        busy = false
+      }
+    }, ms)
+    return () => clearInterval(t)
+  }
+
+  return { handleRequest, watchOnce, listen, startWatcher }
+}

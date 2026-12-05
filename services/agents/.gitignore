@@ -1,0 +1,2 @@
+# Seller state: delivered jobs and dispute reveals (ephemeral keys). Never commit.
+.state/
