@@ -2,70 +2,36 @@
 
 Each section is self-contained so it can be pasted into chat. Owner of this file: D.
 
-## For A (contracts)
+## For A and C: one delivery format (`@nocap/shared/delivery`)
 
-### `config/addresses.<chain>.json`
-Three files, one per chain: `addresses.anvil.json`, `addresses.sepolia.json`, `addresses.tachi-signet.json`.
+A's handoff gives D the encryption format. `packages/shared` is the only delivery format from now on
+(spec: `packages/shared/ENCRYPTION.md`, test vectors: `packages/shared/test-vectors/delivery-v1.json`).
 
-```json
-{ "chainId": 11155111, "escrow": "0x…", "usdc": "0x…" }
-```
+**Ask:** `contracts/tachi/delivery.ts` should import from `@nocap/shared/delivery` (`computeSpecHash`,
+`encryptDelivery`, `decryptDelivery`, `reencryptForVerification`), or be removed. C's evaluator must use the
+same functions. Past Tachi and Sepolia demo runs stay as they are; new runs should use the shared format.
 
-- `chainId`: number. `escrow`, `usdc`: checksummed or lowercase `0x` addresses.
-- Sepolia and Tachi files are committed with `null` placeholders (and a `null` Tachi chainId). Your deploy
-  scripts overwrite them; add any other fields you need (registries, EvaluatorRegistry…) when you deploy.
-- `@nocap/shared/addresses` reads them and throws, naming the file and field, if any of the three is null.
-- `addresses.anvil.json` is written by D's stub-escrow deploy script; don't edit it.
+Same primitives on both sides (X25519 with a seller ephemeral key, HKDF-SHA256 with salt `ephPk ‖ buyerPk`
+and info `nocap-delivery-v1`, XChaCha20-Poly1305). Three differences:
 
-### Escrow ABI: my guesses where TRD 3.3/3.4 is silent
-The temporary ABI is in `packages/shared/src/escrow/abi.ts`, to be replaced by your Foundry output.
-Please match it or tell me what differs:
-- `fund(address seller, uint256 amount, uint64 expiry, bytes32 specHash, bytes buyerEncKey) returns (uint256 jobId)`.
-  `expiry` is an absolute unix timestamp. `buyerEncKey` is the raw 32-byte X25519 key.
-- `submit(uint256 jobId, string deliveryCid, bytes32 ciphertextHash)`, `confirm(uint256)`,
-  `requestEvaluation(uint256)`, `complete(uint256, bytes32 reasonHash)`, `reject(uint256, bytes32 reasonHash)`,
-  `claimRefund(uint256)`.
-- Events: `jobId` indexed everywhere; also `buyer` and `seller` indexed in `JobFunded`, `by` in `JobCompleted`,
-  `evaluator` in `JobRejected`. Deadlines are `uint64`. `JobCompleted.reasonHash` is `0x0` when the buyer confirms.
-- Enums as `uint8`: `JobState { None, Funded, Submitted, UnderEvaluation, Completed, Rejected, Refunded }`
-  (`None` = 0 so an unknown jobId isn't read as Funded); `RefundReason { Expiry, NoConfirmation, EvaluationTimeout }`.
+| | `contracts/tachi/delivery.ts` | `@nocap/shared/delivery` | Why ours is safer |
+|---|---|---|---|
+| specHash | `keccak256(request ‖ agentContext)`, raw bytes | `keccak256(abi.encode("nocap-spec-v1", request, agentContext))` | Raw concatenation has no boundary: `("ab","c")` and `("a","bc")` hash the same, so in a dispute bytes can move between the request and the agent-context (e.g. part of the outputSchema) without changing specHash. `abi.encode` length-prefixes each string; the tag keeps the hash from colliding with any other keccak use. |
+| Version byte | none: `ephPub(32) ‖ nonce(24) ‖ ct` | `0x01 ‖ ephPub(32) ‖ nonce(24) ‖ ct` | A reader rejects an unknown format instead of failing to decrypt it as garbage, and the format can change later without guessing which version a pinned blob is. |
+| AEAD associated data | none | `abi.encode(uint256 chainId, address escrow, uint256 jobId)` | Without it a blob is not tied to a job: a seller can submit the same ciphertext (same `ciphertextHash`) to several jobs from the same buyer, or reuse one from another job or chain, and the evaluator's re-encryption check (TRD 4.2) still passes. With it, a blob only decrypts and re-encrypts for its own job. |
 
-### Request: a `getJob` view (not in TRD 3.3)
-TRD 3.4's `JobFunded` doesn't carry `buyerEncKey` and TRD 3.3 has no getter, yet the seller must encrypt
-to that key, and the agent tools, sellers' watchers and the evaluator need each job's `state`,
-`confirmDeadline` and `ciphertextHash`. Could you add:
+Take `buyerEncKey` (from `JobFunded`), `chainId`, `escrow` and `jobId` from the chain, never from the reveal.
 
-```solidity
-struct Job {
-    address buyer; address seller; address evaluator; uint256 amount;
-    bytes32 specHash; bytes buyerEncKey; string deliveryCid; bytes32 ciphertextHash;
-    uint64 expiry; uint64 confirmDeadline; uint64 evalDeadline; uint64 finalDeadline;
-    JobState state;
-}
-function getJob(uint256 jobId) external view returns (Job memory);
-```
+## For A (contracts): resolved
 
-(every TRD 3.2 field, in that order; D's test-only stub has exactly this.)
-
-Until you agree, D's code doesn't use it: the agent tools rebuild each job from the TRD 3.4 events and
-take `buyerEncKey` from the `fund` transaction's calldata. That works only when the buyer calls `fund`
-directly (not through a smart account), and costs an `eth_getLogs` per job read, so `getJob` is the
-better long-term answer. Either way, please tell me which you prefer.
-
-### Deadlines on Sepolia
-Sellers' watchers must call `requestEvaluation` before `confirmDeadline`, and buyers confirm in a batch
-a few blocks after delivery. With 12-second blocks, please use windows of at least: confirm 600 s,
-evaluation 600 s, final 600 s. D's per-chain demo settings (`services/agents/scenarios/deadlines.json`)
-assume those values.
-
-### Mock USDC
-The seeding script mints with `mint(address to, uint256 amount)`, callable by anyone (Transfer from `0x0`).
-If your MockUSDC differs (e.g. owner-only mint), tell me the signature and who may call it.
-
-### Deploy block
-Reading jobs from events needs a starting block. If you add `"deployBlock": <number>` to
-`config/addresses.<chain>.json` when you deploy, the tools use it; otherwise they scan from block 0,
-which public Sepolia RPCs may refuse.
+- Addresses: D reads `contracts/deployments/<chainId>.json` (`Escrow`, `MockUSDC`, `startBlock`) via
+  `@nocap/shared/addresses`; `config/addresses.*.json` are gone.
+- ABI: `packages/shared/src/escrow/abi.ts` is generated from `contracts/out` (`pnpm --filter @nocap/shared gen:abi`);
+  a test fails if it is stale. No `getJob` needed: D reads `jobs(id)` plus `JobFunded` / `JobSubmitted` logs.
+- Anvil: tests and seeding deploy your MockUSDC, EvaluatorRegistry and Escrow from `contracts/out` with
+  `Deploy.s.sol`'s arguments. D's stub escrow is deleted.
+- Deadlines: the 600 s confirm window works for Sepolia seeding: buyers get 300 s to confirm, sellers request
+  evaluation with 300 s left (`services/agents/scenarios/deadlines.json`, checked against `confirmWindow()`).
 
 ## For B (auditor)
 
@@ -93,10 +59,10 @@ which public Sepolia RPCs may refuse.
 
 ## For C (evaluator)
 
-- Delivery format is on `jm`: `packages/shared/ENCRYPTION.md`, import from `@nocap/shared/delivery`.
+- Delivery format: `packages/shared/ENCRYPTION.md`, import from `@nocap/shared/delivery` (see "For A and C" above).
 - TRD 4.2: check `computeSpecHash(reveal.request, reveal.agentContext) == specHash` and
   `reencryptForVerification(reveal, buyerEncKey, { chainId, escrow, jobId }).ciphertextHash == ciphertextHash`;
-  reject if either differs. Take `buyerEncKey`, `chainId`, `escrow`, `jobId` from the chain, never from the reveal.
+  reject if either differs. Take `buyerEncKey` (`JobFunded` event), `chainId`, `escrow`, `jobId` from the chain, never from the reveal.
 - Test vectors: `packages/shared/test-vectors/delivery-v1.json` (read as UTF-8).
 - Open: how does the seller send you the reveal? TRD 4.2 doesn't say. Suggestion: `POST /reveal` with the
   `DisputeReveal` JSON, `jobId` as a decimal string.
