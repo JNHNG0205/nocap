@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fetchDelivery, getJob, hireAgent } from '@nocap/agent-tools'
+import { fetchDelivery, hireAgent, readBuyerEncKey, readJob } from '@nocap/agent-tools'
 import { computeSpecHash, generateEncryptionKeyPair, reencryptForVerification, type DisputeReveal } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
 import { createSeller } from '../src/seller.js'
@@ -68,11 +68,11 @@ test('buyer never confirms: the watcher requests evaluation before confirmDeadli
   assert.deepEqual(content.daily, [{ date: '2026-12-05', tMaxC: 14.9, tMinC: 8.8, precipMm: 0 }])
 
   await bot.watchOnce() // ...and doesn't confirm. Plenty of time left: nothing happens yet.
-  assert.equal((await getJob(env.ctx(buyer), jobId)).state, JobState.Submitted)
+  assert.equal((await readJob(env.ctx(buyer), jobId)).state, JobState.Submitted)
 
   await env.anvil.warp(200) // 300s window: ~100s left, inside the 120s margin
   await bot.watchOnce()
-  const job = await getJob(env.ctx(buyer), jobId)
+  const job = await readJob(env.ctx(buyer), jobId)
   assert.equal(job.state, JobState.UnderEvaluation)
   const now = (await env.client.getBlock()).timestamp
   assert.ok(now <= job.confirmDeadline, 'requested before confirmDeadline')
@@ -83,7 +83,7 @@ test('buyer never confirms: the watcher requests evaluation before confirmDeadli
   // The evaluator's TRD 4.2 checks pass on the reveal.
   const ref = { chainId: env.addresses.chainId, escrow: env.addresses.escrow, jobId }
   assert.equal(computeSpecHash(reveals[0].request, reveals[0].agentContext), job.specHash)
-  assert.equal(reencryptForVerification(reveals[0], job.buyerEncKey, ref).ciphertextHash, job.ciphertextHash)
+  assert.equal(reencryptForVerification(reveals[0], await readBuyerEncKey(env.ctx(buyer), job), ref).ciphertextHash, job.ciphertextHash)
 })
 
 test('seller refuses a request that does not match specHash, and leaves the job Funded', async () => {

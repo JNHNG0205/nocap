@@ -24,7 +24,7 @@ import {
 } from 'viem'
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from 'viem/accounts'
 import { foundry, sepolia } from 'viem/chains'
-import { confirmDelivery, fetchDelivery, fsIpfs, getJob, hireAgent, pinataIpfs, type ToolContext } from '@nocap/agent-tools'
+import { confirmDelivery, fetchDelivery, fsIpfs, readJob, hireAgent, pinataIpfs, type ToolContext } from '@nocap/agent-tools'
 import { loadAddresses, type Addresses, type Chain } from '@nocap/shared/addresses'
 import { generateEncryptionKeyPair, type DisputeReveal } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
@@ -228,7 +228,7 @@ async function send(id: string, write: Parameters<ReturnType<typeof walletFor>['
 async function waitSettled(seller: string) {
   const mine = jobs.filter((j) => j.seller === seller)
   for (let i = 0; ; i++) {
-    const states = await Promise.all(mine.map((j) => getJob(ctx(seller), BigInt(j.jobId)).then((x) => x.state)))
+    const states = await Promise.all(mine.map((j) => readJob(ctx(seller), BigInt(j.jobId)).then((x) => x.state)))
     const open = states.filter((s) => s < JobState.Completed).length
     if (!open) return
     if (i % 10 === 0) log(`settle: ${open} ${seller} jobs still open`)
@@ -289,7 +289,7 @@ for (const s of manifest.steps) {
 
 // ---------- check and record ----------
 
-const final = await Promise.all(jobs.map(async (j) => ({ ...j, state: JobState[(await getJob(ctx(j.seller), BigInt(j.jobId))).state] })))
+const final = await Promise.all(jobs.map(async (j) => ({ ...j, state: JobState[(await readJob(ctx(j.seller), BigInt(j.jobId))).state] })))
 const wb = final.filter((j) => j.seller === 'weatherbot')
 const byScenario: Record<number, Record<string, number>> = {}
 for (const j of wb) (byScenario[j.scenario] ??= {})[j.state] = (byScenario[j.scenario][j.state] ?? 0) + 1

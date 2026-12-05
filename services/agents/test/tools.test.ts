@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { claimRefund, confirmDelivery, deliver, getJob, hireAgent } from '@nocap/agent-tools'
+import { claimRefund, confirmDelivery, deliver, hireAgent, readBuyerEncKey, readJob } from '@nocap/agent-tools'
 import { generateEncryptionKeyPair } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
 import { toFunctionSelector } from 'viem'
@@ -24,19 +24,20 @@ test('hire → deliver → confirm: seller paid, buyer reads the deliverable', a
   await env.mint(buyer, usd(5))
 
   const hire = await hireAgent(env.ctx(buyer), { seller: seller.address, request: '{"days":1}', agentContext, amount: usd(1), buyerEncPk: keys.publicKey })
-  let job = await getJob(env.ctx(buyer), hire.jobId)
+  let job = await readJob(env.ctx(buyer), hire.jobId)
   assert.equal(job.state, JobState.Funded)
   assert.equal(job.specHash, hire.specHash)
+  assert.equal(await readBuyerEncKey(env.ctx(seller), job), keys.publicKey) // from fund() calldata, no getJob view
   assert.equal(await env.balance(buyer), usd(4))
 
   const d = await deliver(env.ctx(seller), { jobId: hire.jobId, content: '{"tMax":17}' })
-  job = await getJob(env.ctx(buyer), hire.jobId)
+  job = await readJob(env.ctx(buyer), hire.jobId)
   assert.equal(job.state, JobState.Submitted)
   assert.equal(job.ciphertextHash, d.ciphertextHash)
 
   const c = await confirmDelivery(env.ctx(buyer), { jobId: hire.jobId, buyerSk: keys.secretKey })
   assert.equal(c.content, '{"tMax":17}')
-  assert.equal((await getJob(env.ctx(buyer), hire.jobId)).state, JobState.Completed)
+  assert.equal((await readJob(env.ctx(buyer), hire.jobId)).state, JobState.Completed)
   assert.equal(await env.balance(seller), usd(1))
 })
 
@@ -50,7 +51,7 @@ test('hire → deliver → no confirm → refund after confirmDeadline', async (
   await assert.rejects(claimRefund(env.ctx(buyer), { jobId }), err('TooEarly'))
   await env.anvil.warp(301)
   await claimRefund(env.ctx(seller), { jobId }) // anyone may call; money still goes to the buyer
-  assert.equal((await getJob(env.ctx(buyer), jobId)).state, JobState.Refunded)
+  assert.equal((await readJob(env.ctx(buyer), jobId)).state, JobState.Refunded)
   assert.equal(await env.balance(buyer), usd(1))
   assert.equal(await env.balance(seller), 0n)
 })

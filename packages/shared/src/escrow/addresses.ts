@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { isAddress, type Address } from 'viem'
 
 export type Chain = 'anvil' | 'sepolia' | 'tachi-signet'
-export type Addresses = { chainId: number; escrow: Address; usdc: Address }
+/** deployBlock is optional: A may add it at deploy time; event reads start there (else block 0). */
+export type Addresses = { chainId: number; escrow: Address; usdc: Address; deployBlock?: number }
 
 const CONFIG_DIR = new URL('../../../../config/', import.meta.url)
 
@@ -17,5 +18,6 @@ export function loadAddresses(chain: Chain, configDir: URL = CONFIG_DIR): Addres
   for (const field of ['escrow', 'usdc'] as const) {
     if (!isAddress(raw[field])) throw new Error(`${file}: "${field}" is not an address: ${raw[field]}`)
   }
-  return { chainId: raw.chainId, escrow: raw.escrow, usdc: raw.usdc }
+  if (raw.deployBlock != null && !Number.isInteger(raw.deployBlock)) throw new Error(`${file}: "deployBlock" must be an integer`)
+  return { chainId: raw.chainId, escrow: raw.escrow, usdc: raw.usdc, ...(raw.deployBlock != null ? { deployBlock: raw.deployBlock } : {}) }
 }

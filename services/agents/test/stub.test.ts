@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { toEventSelector, toFunctionSelector, type AbiEvent, type AbiFunction } from 'viem'
 import { escrowAbi } from '@nocap/shared/escrow'
 
-// The stub must expose exactly the shared ABI (plus getJob, the open question to A).
+// The stub must expose the whole shared ABI. (It also has a getJob view, requested from A; TS code does not use it.)
 test('stub escrow ABI matches @nocap/shared/escrow', () => {
   const stub = JSON.parse(readFileSync(new URL('../stub-escrow/out/StubEscrow.sol/StubEscrow.json', import.meta.url), 'utf8')).abi
   for (const item of escrowAbi) {
@@ -16,14 +16,4 @@ test('stub escrow ABI matches @nocap/shared/escrow', () => {
       assert.deepEqual(match.inputs.map((i: { indexed: boolean }) => i.indexed), item.inputs.map((i) => i.indexed), item.name)
     }
   }
-})
-
-test('stub getJob matches the proposed escrowGetJobAbi', async () => {
-  const { escrowGetJobAbi } = await import('@nocap/shared/escrow')
-  const stub = JSON.parse(readFileSync(new URL('../stub-escrow/out/StubEscrow.sol/StubEscrow.json', import.meta.url), 'utf8')).abi
-  const g = stub.find((s: AbiFunction) => s.name === 'getJob')
-  assert.deepEqual(
-    g.outputs[0].components.map((c: { name: string; type: string }) => `${c.type} ${c.name}`),
-    escrowGetJobAbi[0].outputs[0].components.map((c) => `${c.type} ${c.name}`),
-  )
 })

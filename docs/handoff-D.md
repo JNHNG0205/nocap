@@ -30,10 +30,42 @@ Please match it or tell me what differs:
 - Enums as `uint8`: `JobState { None, Funded, Submitted, UnderEvaluation, Completed, Rejected, Refunded }`
   (`None` = 0 so an unknown jobId isn't read as Funded); `RefundReason { Expiry, NoConfirmation, EvaluationTimeout }`.
 
-### Open: the seller can't read `buyerEncKey`
-TRD 3.4's `JobFunded` doesn't carry `buyerEncKey`, and TRD 3.3 has no getter, yet the seller must encrypt to it.
-Options: (a) a view `getJob(uint256) returns (Job)` with every TRD 3.2 field; (b) add `buyerEncKey` to `JobFunded`.
-I'd suggest (a): agent tools and the evaluator also need `state`, `confirmDeadline` and `ciphertextHash`.
+### Request: a `getJob` view (not in TRD 3.3)
+TRD 3.4's `JobFunded` doesn't carry `buyerEncKey` and TRD 3.3 has no getter, yet the seller must encrypt
+to that key, and the agent tools, sellers' watchers and the evaluator need each job's `state`,
+`confirmDeadline` and `ciphertextHash`. Could you add:
+
+```solidity
+struct Job {
+    address buyer; address seller; address evaluator; uint256 amount;
+    bytes32 specHash; bytes buyerEncKey; string deliveryCid; bytes32 ciphertextHash;
+    uint64 expiry; uint64 confirmDeadline; uint64 evalDeadline; uint64 finalDeadline;
+    JobState state;
+}
+function getJob(uint256 jobId) external view returns (Job memory);
+```
+
+(every TRD 3.2 field, in that order; D's test-only stub has exactly this.)
+
+Until you agree, D's code doesn't use it: the agent tools rebuild each job from the TRD 3.4 events and
+take `buyerEncKey` from the `fund` transaction's calldata. That works only when the buyer calls `fund`
+directly (not through a smart account), and costs an `eth_getLogs` per job read, so `getJob` is the
+better long-term answer. Either way, please tell me which you prefer.
+
+### Deadlines on Sepolia
+Sellers' watchers must call `requestEvaluation` before `confirmDeadline`, and buyers confirm in a batch
+a few blocks after delivery. With 12-second blocks, please use windows of at least: confirm 600 s,
+evaluation 600 s, final 600 s. D's per-chain demo settings (`services/agents/scenarios/deadlines.json`)
+assume those values.
+
+### Mock USDC
+The seeding script mints with `mint(address to, uint256 amount)`, callable by anyone (Transfer from `0x0`).
+If your MockUSDC differs (e.g. owner-only mint), tell me the signature and who may call it.
+
+### Deploy block
+Reading jobs from events needs a starting block. If you add `"deployBlock": <number>` to
+`config/addresses.<chain>.json` when you deploy, the tools use it; otherwise they scan from block 0,
+which public Sepolia RPCs may refuse.
 
 ## For B (auditor)
 

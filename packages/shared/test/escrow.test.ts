@@ -58,6 +58,8 @@ test('loadAddresses returns the three fields', () => {
   const usdc = '0x2222222222222222222222222222222222222222'
   const dir = configDir({ 'addresses.anvil.json': { chainId: 31337, escrow, usdc, extra: 'kept by A' } })
   assert.deepEqual(loadAddresses('anvil', dir), { chainId: 31337, escrow, usdc })
+  const withBlock = configDir({ 'addresses.sepolia.json': { chainId: 11155111, escrow, usdc, deployBlock: 7 } })
+  assert.deepEqual(loadAddresses('sepolia', withBlock), { chainId: 11155111, escrow, usdc, deployBlock: 7 })
 })
 
 test('loadAddresses names the file and the null field', () => {

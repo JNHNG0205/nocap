@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createServer, type Server } from 'node:http'
-import { deliver, getJob, requestEvaluation, type ToolContext } from '@nocap/agent-tools'
+import { deliver, readJob, requestEvaluation, type ToolContext } from '@nocap/agent-tools'
 import { computeSpecHash, type DisputeReveal } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
 
@@ -48,7 +48,7 @@ export function createSeller(cfg: SellerConfig) {
 
   /** Check the job on-chain, produce, deliver, and keep the reveal. */
   async function handleRequest(jobId: bigint, request: string) {
-    const job = await getJob(cfg.ctx, jobId)
+    const job = await readJob(cfg.ctx, jobId)
     if (job.seller.toLowerCase() !== me) throw new RefusedError(`job ${jobId} is not for ${cfg.name}`)
     if (job.state !== JobState.Funded) throw new RefusedError(`job ${jobId} is not Funded`)
     if (job.amount < cfg.price) throw new RefusedError(`job ${jobId} pays ${job.amount}, price is ${cfg.price}`)
@@ -69,7 +69,7 @@ export function createSeller(cfg: SellerConfig) {
     for (const [id, d] of Object.entries(s)) {
       if (d.status === 'settled') continue
       const jobId = BigInt(id)
-      const job = await getJob(cfg.ctx, jobId)
+      const job = await readJob(cfg.ctx, jobId)
       if (job.state === JobState.Submitted && d.status === 'submitted') {
         const left = job.confirmDeadline - now
         if (left < 0n) {
