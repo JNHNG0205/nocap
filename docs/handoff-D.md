@@ -66,3 +66,14 @@ Take `buyerEncKey` (from `JobFunded`), `chainId`, `escrow` and `jobId` from the 
 - Test vectors: `packages/shared/test-vectors/delivery-v1.json` (read as UTF-8).
 - Open: how does the seller send you the reveal? TRD 4.2 doesn't say. Suggestion: `POST /reveal` with the
   `DisputeReveal` JSON, `jobId` as a decimal string.
+- **Takeovers (needed for Sepolia seeding).** Your evaluator must decide jobs assigned to other evaluators once
+  their `evalDeadline` has passed: from `block.timestamp > evalDeadline` up to `finalDeadline` (600 s each on
+  Sepolia), any approved evaluator that isn't the buyer or seller may call `complete` / `reject`. Sellers send
+  every reveal to the one intake (`EVALUATOR_URL`), so keep reveals for all jobs, not only yours, and watch
+  `EvaluationRequested` for jobs still `UnderEvaluation` past their `evalDeadline`. Without this, an assigned
+  evaluator that is removed or down means a refund to the buyer after `finalDeadline`.
+- **Remove A's two test evaluators before seeding.** Once your Bloxchain account holds governance
+  (`handOverGovernance`, run by A), `add` your evaluator key and `remove` `0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc`
+  and `0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A` as governed requests (TRD 9.3). Otherwise the escrow's
+  round-robin assigns about two thirds of disputed jobs to keys nobody runs. Details:
+  `docs/sepolia-seeding-checklist.md`, section 1.

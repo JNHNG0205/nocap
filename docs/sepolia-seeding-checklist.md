@@ -11,12 +11,19 @@ is done. Anvil runs the same script against A's real contracts today (100 Weathe
 - [ ] **Key approved in A's `EvaluatorRegistry`** (`0xB5B576E274951eC482254b32f3Fe7AF70614a222`). Until the
       Bloxchain handover, only the interim governance `0xC3944f…2611` (A) can `add` it; after it, only C's
       governed account (TRD 9.3).
-- [ ] **Decide what happens to A's two test evaluators** (`0x94cf…eBc`, `0xa3bb…7A7A`). The escrow assigns
-      evaluators round-robin, so while they stay approved next to C's, about two thirds of the 8 disputed jobs go to keys nobody
-      runs. C's evaluator can still take them over after `evalDeadline`, but only if it watches for
-      `EvaluationRequested` on jobs assigned to others; otherwise those jobs refund to the buyer after
-      `finalDeadline` and scenarios 6 and 7 come out wrong. Either remove them (governance) or have C's
-      evaluator do takeovers.
+- [ ] **Remove A's two test evaluators through the Bloxchain account before seeding**
+      (`0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc`, `0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A`). The escrow
+      assigns evaluators round-robin, so while they stay approved next to C's, about two thirds of the 8 disputed
+      jobs go to keys nobody runs. Order: `handOverGovernance` to the Bloxchain account (A runs it once), then
+      `add(C's key)`, then `remove` both test keys, all as governed requests (TRD 9.3, 9.5). If those requests are
+      time-locked, start them early enough. Check with `count()` and `isApproved` that only C's key is left.
+- [ ] **C's evaluator takes over expired assignments.** After `evalDeadline` (600 s after `requestEvaluation`)
+      and up to `finalDeadline` (600 s more), any approved evaluator that isn't the buyer or seller may decide
+      a job assigned to someone else (TRD 3.3; A's `_checkEvaluator`). C's evaluator must keep every reveal it
+      receives and decide any `UnderEvaluation` job assigned to another key once `block.timestamp > evalDeadline`.
+      This is the safety net if an assigned evaluator is removed or down: removal takes effect at once, even on
+      jobs already assigned, and jobs nobody decides refund to the buyer after `finalDeadline`, which breaks
+      scenarios 6 and 7.
 - [ ] **Evaluator gas.** C's key needs Sepolia ETH for 8 verdicts (about 65k gas each, 0.5M total).
 - [ ] **Verdicts match PRD 7:** scenarios 6 and 7 (6 jobs) complete, scenario 8 (2 jobs, data source down)
       rejected. On Anvil the stand-in gets this from integrity plus required output keys; C's evaluator must
