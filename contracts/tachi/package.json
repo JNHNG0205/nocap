@@ -7,7 +7,8 @@
     "deploy:tachi": "tsx --env-file-if-exists=../.env deploy.ts",
     "typecheck": "tsc --noEmit",
     "fund:tachi": "tsx --env-file-if-exists=../.env fund.ts",
-    "demo:tachi": "tsx --env-file-if-exists=../.env demo.ts"
+    "demo:tachi": "tsx --env-file-if-exists=../.env demo.ts",
+    "demo:sepolia": "tsx --env-file-if-exists=../.env sepolia-demo.ts"
   },
   "dependencies": {
     "@noble/ciphers": "^2.4.0",
