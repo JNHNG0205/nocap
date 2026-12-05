@@ -279,6 +279,9 @@ importers:
 
   packages/shared:
     dependencies:
+      '@ensdomains/ensjs-abi':
+        specifier: 5.0.6
+        version: 5.0.6
       '@noble/ciphers':
         specifier: ^2.4.0
         version: 2.4.0
@@ -297,6 +300,16 @@ importers:
       viem:
         specifier: ^2.58.8
         version: 2.58.10(typescript@5.9.3)(zod@4.6.7)
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.43
+        version: 20.19.43
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
   services/auditor: {}
 
@@ -451,6 +464,10 @@ packages:
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
+
+  '@ensdomains/ensjs-abi@5.0.6':
+    resolution: {integrity: sha512-h0G7KHKsgXjhS4CZfYZtnNU8s4gjyw9oEIMZ9rIw06z7S7L2B+WEOKUAUlNFxTHtv43L6lHj+HEG/ZGuNpcBDw==}
+    engines: {node: '>=22'}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -3305,6 +3322,8 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@ensdomains/ensjs-abi@5.0.6': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

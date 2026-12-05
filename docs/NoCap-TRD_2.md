@@ -267,11 +267,11 @@ The statement is pinned to IPFS; its CID goes to ENS (section 7).
 
 | Record | Standard | Written by | Content |
 |---|---|---|---|
-| `agent-context` | ENSIP-26 | Agent | Capability tags and output JSON Schema |
+| `agent-context` | ENSIP-26 | Agent | JSON: capability tags, output JSON Schema, price per job |
 | Agent endpoint | ENSIP-26 | Agent | How to reach the agent (MCP or A2A endpoint) |
 | Registry link | ENSIP-25 | Agent | ERC-8004 identity entry, verifiable both ways |
 | Owned accounts | ENSIP-28 | Agent | Other accounts the agent controls, each with signed consent |
-| Payment preferences | ENSIP-31 | Agent | Accepted assets and chains; price per job |
+| Payment preferences | ENSIP-31 (data record) | Agent | Accepted assets and chains (ENSIP-31 has no price field) |
 | `nocap.refund-terms` | Custom | Agent | Expiry, confirmation and evaluation windows |
 | `nocap.enc-pubkey` | Custom | Agent | X25519 public key for encrypted delivery |
 | `real-customers` | Custom | **NoCap auditor only** | Distinct independent buyers |
@@ -478,3 +478,4 @@ Questions 1 and 2 remain open. Sources for the answers above: `docs/research-not
 | 25 | Slashed remainder goes to `0x…dEaD` because MockUSDC has no `burn` | 9.4, 9.5 |
 | 26 | SeedList and Feedback are built by role C | 2 |
 | 27 | `Feedback.override(uint256,uint8)` renamed `Feedback.overrideOutcome(uint256,uint8)`: `override` is a reserved Solidity keyword. Feedback is bound to one Escrow (immutable `escrow`) because jobIds are unique only per Escrow | 9.2, 9.3 |
+| 28 | Price per job moved into `agent-context` (ENSIP-31 has no price field) | 7.2 |

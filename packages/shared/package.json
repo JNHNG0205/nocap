@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@ensdomains/ensjs-abi": "5.0.6",
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
@@ -11,11 +12,20 @@
     "multiformats": "^14.0.8",
     "viem": "^2.58.8"
   },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./test/helpers/anvil.ts"
+    "./testing": "./test/helpers/anvil.ts",
+    "./ens": "./src/ens/index.ts"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run --exclude 'test/ens-*.test.ts' && tsx --test test/ens-*.test.ts",
+    "typecheck": "tsc",
+    "ens": "tsx scripts/ens-text.ts",
+    "ens:setup": "tsx scripts/ens-setup.ts"
   }
 }
