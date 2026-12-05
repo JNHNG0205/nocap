@@ -20,7 +20,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./test/helpers/anvil.ts",
-    "./ens": "./src/ens/index.ts"
+    "./ens": "./src/ens/index.ts",
+    "./ens/keys": "./src/ens/keys.ts",
+    "./ens/text": "./src/ens/text.ts"
   },
   "scripts": {
     "test": "vitest run --exclude 'test/ens-*.test.ts' && tsx --test test/ens-*.test.ts",
