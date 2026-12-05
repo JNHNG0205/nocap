@@ -17,3 +17,13 @@ test('stub escrow ABI matches @nocap/shared/escrow', () => {
     }
   }
 })
+
+test('stub getJob matches the proposed escrowGetJobAbi', async () => {
+  const { escrowGetJobAbi } = await import('@nocap/shared/escrow')
+  const stub = JSON.parse(readFileSync(new URL('../stub-escrow/out/StubEscrow.sol/StubEscrow.json', import.meta.url), 'utf8')).abi
+  const g = stub.find((s: AbiFunction) => s.name === 'getJob')
+  assert.deepEqual(
+    g.outputs[0].components.map((c: { name: string; type: string }) => `${c.type} ${c.name}`),
+    escrowGetJobAbi[0].outputs[0].components.map((c) => `${c.type} ${c.name}`),
+  )
+})

@@ -1,0 +1,176 @@
+// Agent tools (TRD 10). D owns hire/deliver/confirm/request-evaluation/refund; the rest wrap teammates' work.
+import {
+  computeSpecHash,
+  decryptDelivery,
+  encryptDelivery,
+  type JobRef,
+} from '@nocap/shared/delivery'
+import { escrowAbi, escrowGetJobAbi, JobState } from '@nocap/shared/escrow'
+import type { Addresses } from '@nocap/shared/addresses'
+import {
+  erc20Abi,
+  keccak256,
+  parseEventLogs,
+  type Account,
+  type Address,
+  type Chain,
+  type Hex,
+  type PublicClient,
+  type Transport,
+  type WalletClient,
+} from 'viem'
+import type { Ipfs } from './ipfs.js'
+
+export { fsIpfs, memoryIpfs, type Ipfs } from './ipfs.js'
+
+export type ToolContext = {
+  client: PublicClient
+  wallet: WalletClient<Transport, Chain, Account>
+  addresses: Addresses
+  ipfs: Ipfs
+}
+
+const abi = [...escrowAbi, ...escrowGetJobAbi] as const
+
+export type Job = Awaited<ReturnType<typeof getJob>>
+
+export async function getJob(ctx: Pick<ToolContext, 'client' | 'addresses'>, jobId: bigint) {
+  const j = await ctx.client.readContract({ address: ctx.addresses.escrow, abi, functionName: 'getJob', args: [jobId] })
+  return { ...j, state: j.state as JobState }
+}
+
+function jobRef(ctx: ToolContext, jobId: bigint): JobRef {
+  return { chainId: ctx.addresses.chainId, escrow: ctx.addresses.escrow, jobId }
+}
+
+/** Simulate first (clear revert reasons), then send and require a successful receipt. */
+async function send(ctx: ToolContext, functionName: 'fund' | 'submit' | 'confirm' | 'requestEvaluation' | 'claimRefund', args: readonly unknown[]) {
+  const { request } = await ctx.client.simulateContract({
+    address: ctx.addresses.escrow,
+    abi: escrowAbi,
+    functionName,
+    args: args as never,
+    account: ctx.wallet.account,
+  })
+  const hash = await ctx.wallet.writeContract(request as never)
+  const receipt = await ctx.client.waitForTransactionReceipt({ hash })
+  if (receipt.status !== 'success') throw new Error(`${functionName} reverted: ${hash}`)
+  return receipt
+}
+
+export type HireInput = {
+  seller: Address
+  request: string
+  /** The seller's exact `agent-context` record string, as read from ENS (TRD 3.2). */
+  agentContext: string
+  amount: bigint
+  /** The buyer's X25519 public key (TRD 4.1). */
+  buyerEncPk: Hex
+  /** Seconds until the submission deadline. */
+  expirySeconds?: number
+  /** Seller endpoint; if set, the request plaintext is POSTed to `${endpoint}/jobs/:jobId/request`. */
+  endpoint?: string
+}
+
+/** hire_agent: approve USDC and call fund (TRD 10, 3.3). */
+export async function hireAgent(ctx: ToolContext, input: HireInput) {
+  const me = ctx.wallet.account.address
+  const allowance = await ctx.client.readContract({
+    address: ctx.addresses.usdc,
+    abi: erc20Abi,
+    functionName: 'allowance',
+    args: [me, ctx.addresses.escrow],
+  })
+  if (allowance < input.amount) {
+    const hash = await ctx.wallet.writeContract({
+      address: ctx.addresses.usdc,
+      abi: erc20Abi,
+      functionName: 'approve',
+      args: [ctx.addresses.escrow, input.amount],
+    })
+    const r = await ctx.client.waitForTransactionReceipt({ hash })
+    if (r.status !== 'success') throw new Error(`approve reverted: ${hash}`)
+  }
+  const now = (await ctx.client.getBlock()).timestamp
+  const expiry = now + BigInt(input.expirySeconds ?? 600)
+  const specHash = computeSpecHash(input.request, input.agentContext)
+  const receipt = await send(ctx, 'fund', [input.seller, input.amount, expiry, specHash, input.buyerEncPk])
+  const [funded] = parseEventLogs({ abi: escrowAbi, eventName: 'JobFunded', logs: receipt.logs })
+  if (!funded) throw new Error('fund: no JobFunded event')
+  const jobId = funded.args.jobId
+  let sellerResponse: unknown
+  if (input.endpoint) {
+    const res = await fetch(`${input.endpoint}/jobs/${jobId}/request`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ request: input.request }),
+    })
+    sellerResponse = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(`seller refused job ${jobId}: ${res.status} ${JSON.stringify(sellerResponse)}`)
+  }
+  return { jobId, specHash, txHash: receipt.transactionHash, sellerResponse }
+}
+
+/**
+ * deliver: encrypt to the buyer's key, upload, call submit (TRD 4.1). Store the returned
+ * ephSk and nonce: they are the dispute reveal (TRD 4.2).
+ */
+export async function deliver(ctx: ToolContext, input: { jobId: bigint; content: string }) {
+  const job = await getJob(ctx, input.jobId)
+  if (job.state !== JobState.Funded) throw new Error(`job ${input.jobId} is not Funded (state ${JobState[job.state]})`)
+  if (job.seller.toLowerCase() !== ctx.wallet.account.address.toLowerCase()) throw new Error(`job ${input.jobId}: not the seller`)
+  const enc = encryptDelivery(input.content, job.buyerEncKey, jobRef(ctx, input.jobId))
+  const cid = await ctx.ipfs.add(enc.blob)
+  const receipt = await send(ctx, 'submit', [input.jobId, cid, enc.ciphertextHash])
+  return { cid, ciphertextHash: enc.ciphertextHash, ephSk: enc.ephSk, nonce: enc.nonce, txHash: receipt.transactionHash }
+}
+
+/** Fetch, check the on-chain hash, decrypt. Doesn't confirm. */
+export async function fetchDelivery(ctx: ToolContext, input: { jobId: bigint; buyerSk: Hex }) {
+  const job = await getJob(ctx, input.jobId)
+  if (!job.deliveryCid) throw new Error(`job ${input.jobId} has no delivery`)
+  const blob = await ctx.ipfs.get(job.deliveryCid)
+  if (keccak256(blob) !== job.ciphertextHash) throw new Error(`job ${input.jobId}: delivery does not match ciphertextHash`)
+  return decryptDelivery(blob, input.buyerSk, jobRef(ctx, input.jobId))
+}
+
+/** confirm_delivery: decrypt, check, call confirm (TRD 10). */
+export async function confirmDelivery(ctx: ToolContext, input: { jobId: bigint; buyerSk: Hex }) {
+  const content = await fetchDelivery(ctx, input)
+  const receipt = await send(ctx, 'confirm', [input.jobId])
+  return { content, txHash: receipt.transactionHash }
+}
+
+/** request_evaluation: the seller asks for evaluation when the buyer doesn't confirm (TRD 3.3). */
+export async function requestEvaluation(ctx: ToolContext, input: { jobId: bigint }) {
+  const receipt = await send(ctx, 'requestEvaluation', [input.jobId])
+  return { txHash: receipt.transactionHash }
+}
+
+/** claim_refund: anyone may call; funds always go to the buyer (TRD 3.3). */
+export async function claimRefund(ctx: ToolContext, input: { jobId: bigint }) {
+  const receipt = await send(ctx, 'claimRefund', [input.jobId])
+  return { txHash: receipt.transactionHash }
+}
+
+// --- Wrappers over teammates' work (TRD 10) ---
+
+/** TODO(E): ERC-8004 identity + ENS subname and records + encryption key. Wraps E's ENS setup. */
+export async function registerAgent(_input: unknown): Promise<never> {
+  throw new Error('register_agent: not wired yet. Owner: E (ENS, packages/shared/src/ens) and A (ERC-8004).')
+}
+
+/** TODO(E): discovery by agent-context capability tags across subnames (TRD 7.3). */
+export async function discoverAgents(_input: unknown): Promise<never> {
+  throw new Error('discover_agents: not wired yet. Owner: E (ENS discovery).')
+}
+
+/** TODO(B): runs the auditor, publishes the statement and ENS audit records (TRD 6). */
+export async function auditRevenue(_input: unknown): Promise<never> {
+  throw new Error('audit_revenue: not wired yet. Owner: B (services/auditor).')
+}
+
+/** TODO(B): recomputes a published statement and reports whether it matches (TRD 6.8). */
+export async function rerunAudit(_input: unknown): Promise<never> {
+  throw new Error('rerun_audit: not wired yet. Owner: B (services/auditor).')
+}

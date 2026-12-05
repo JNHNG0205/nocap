@@ -251,6 +251,9 @@ importers:
 
   packages/agent-tools:
     dependencies:
+      '@noble/hashes':
+        specifier: ^2.4.0
+        version: 2.4.0
       '@nocap/shared':
         specifier: workspace:*
         version: link:../shared

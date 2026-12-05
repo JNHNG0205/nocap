@@ -120,3 +120,38 @@ export const escrowAbi = [
     inputs: [indexedJobId, { name: 'reason', type: 'uint8', indexed: false }],
   },
 ] as const
+
+/**
+ * PROPOSED, not in TRD 3.3: a view returning every TRD 3.2 field. Sellers need buyerEncKey to
+ * encrypt (JobFunded doesn't carry it); tools and watchers need state and deadlines.
+ * Pending A's answer (docs/handoff-D.md). Kept apart so escrowAbi stays exactly TRD 3.3.
+ */
+export const escrowGetJobAbi = [
+  {
+    type: 'function',
+    name: 'getJob',
+    stateMutability: 'view',
+    inputs: [jobId],
+    outputs: [
+      {
+        name: '',
+        type: 'tuple',
+        components: [
+          { name: 'buyer', type: 'address' },
+          { name: 'seller', type: 'address' },
+          { name: 'evaluator', type: 'address' },
+          { name: 'amount', type: 'uint256' },
+          { name: 'specHash', type: 'bytes32' },
+          { name: 'buyerEncKey', type: 'bytes' },
+          { name: 'deliveryCid', type: 'string' },
+          { name: 'ciphertextHash', type: 'bytes32' },
+          { name: 'expiry', type: 'uint64' },
+          { name: 'confirmDeadline', type: 'uint64' },
+          { name: 'evalDeadline', type: 'uint64' },
+          { name: 'finalDeadline', type: 'uint64' },
+          { name: 'state', type: 'uint8' },
+        ],
+      },
+    ],
+  },
+] as const

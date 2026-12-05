@@ -5,7 +5,8 @@
   "type": "module",
   "dependencies": {
     "@nocap/shared": "workspace:*",
-    "viem": "^2.58.8"
+    "viem": "^2.58.8",
+    "@noble/hashes": "^2.4.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
