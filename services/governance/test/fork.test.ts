@@ -89,6 +89,8 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
   let c: Clients
   let test: ReturnType<typeof createTestClient>
   let account: Address
+  let mintTx: Hex
+  let configTxs: { guardBatch: Hex; roleBatch: Hex }
   let plan: PermissionPlan
   let token: Address, stake: Address, stake2: Address
   let challengeId: bigint
@@ -133,7 +135,9 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
       await test.setBalance({ address: a.address, value: 10n ** 21n })
     }
 
-    account = await mintAccount(c, keys)
+    const minted = await mintAccount(c, keys)
+    account = minted.account
+    mintTx = minted.hash
 
     token = await deploy('MockBurnableToken')
     // SellerStake(token, governance, bond 1e6, ttl 3 days, withdrawDelay 1 day, slashMultiple 5, challenger 20%)
@@ -141,7 +145,7 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
     stake2 = await deploy('SellerStake', [token, account, 1_000_000n, BigInt(3 * DAY), BigInt(DAY), 5, 2000])
 
     plan = buildPermissionPlan({ sellerStake: stake }, { evaluator: evaluator.address, admin: admin.address, executor: executor.address })
-    await applyPermissionPlan(c, account, plan, { ownerKey: owner.key, broadcasterKey: broadcaster.key })
+    configTxs = await applyPermissionPlan(c, account, plan, { ownerKey: owner.key, broadcasterKey: broadcaster.key })
 
     const tAbi = tokenAbi()
     await write(deployer.key, token, tAbi, 'mint', [seller.address, 100_000_000n])
@@ -159,6 +163,16 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
 
   afterAll(async () => {
     await anvil?.stop()
+  })
+
+  it('mint and configure return their tx hashes (recorded with explorer links by the CLI)', async () => {
+    for (const h of [mintTx, configTxs.guardBatch, configTxs.roleBatch]) {
+      expect(h).toMatch(/^0x[0-9a-f]{64}$/)
+      expect((await c.public.getTransactionReceipt({ hash: h })).status).toBe('success')
+    }
+    expect((await c.public.getTransactionReceipt({ hash: mintTx })).to?.toLowerCase()).toBe(officialFactory(c).toLowerCase())
+    for (const h of [configTxs.guardBatch, configTxs.roleBatch])
+      expect((await c.public.getTransactionReceipt({ hash: h })).to?.toLowerCase()).toBe(account.toLowerCase())
   })
 
   it('mint with 3600s reverts InvalidTimeLockPeriod (inside the clone; the factory surfaces OperationFailed)', async () => {
@@ -250,7 +264,7 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
   })
 
   it('rotation: ADMIN requests setGovernance(newAcc), warp, approve → governance == newAcc', async () => {
-    const newAcc = await mintAccount(c, keys)
+    const { account: newAcc } = await mintAccount(c, keys)
     expect(newAcc).not.toBe(account)
     const data = encodeFunctionData({ abi: sellerStakeAbi, functionName: 'setGovernance', args: [newAcc] })
     const txId = await requestCall(c, account, admin.key, stake, data)

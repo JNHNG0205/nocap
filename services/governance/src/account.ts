@@ -99,12 +99,12 @@ export function officialFactory(c: Clients): Address {
   return getOfficialBasicMint(officialNetwork(c)).factory
 }
 
-/** §7.3.1: `BasicFactory.cloneBlox` sent by the owner. Factory address and gas come from the official catalog. */
+/** §7.3.1: `BasicFactory.cloneBlox` sent by the owner. Factory address and gas come from the official catalog. Returns the clone and the mint tx hash. */
 export async function mintAccount(
   c: Clients,
   keys: { ownerKey: Hex; broadcaster: Address; recovery: Address },
   timeLockSec = 86_400n,
-): Promise<Address> {
+): Promise<{ account: Address; hash: Hex }> {
   const owner = addressOf(keys.ownerKey)
   if (new Set([owner, keys.broadcaster, keys.recovery].map(lower)).size !== 3) {
     throw new Error('owner, broadcaster and recovery must be three distinct addresses')
@@ -118,7 +118,7 @@ export async function mintAccount(
   const receipt = await waitForTransactionAndAssertInner(c.public, res.hash, { abi: ERRORS })
   const account = factory.cloneAddressFromReceipt(receipt)
   if (!account) throw new Error(`mint ${res.hash}: no BloxCloned log`)
-  return account
+  return { account, hash: res.hash }
 }
 
 /** §7.2: EVALUATOR/ADMIN/EXECUTOR wallets must not be the owner, a broadcaster or the recovery address. */
@@ -130,14 +130,14 @@ export function assertRoleWalletsSeparate(plan: PermissionPlan, core: { owner: A
   }
 }
 
-/** Owner signs a request-and-approve meta-tx for an account config batch; the broadcaster submits it. */
+/** Owner signs a request-and-approve meta-tx for an account config batch; the broadcaster submits it. Returns its tx hash. */
 async function configBatch(
   c: Clients,
   account: Address,
   kind: 'guard' | 'role',
   executionParams: Hex,
   s: ConfigSigners,
-): Promise<void> {
+): Promise<Hex> {
   const ownerW = c.wallet(s.ownerKey)
   const owner = ownerW.account!.address
   const [handlerSelector, executionSelector, operationType] =
@@ -159,11 +159,12 @@ async function configBatch(
       ? await new GuardController(c.public, bw, account, c.chain).guardConfigBatchRequestAndApprove(metaTx, { from })
       : await new RuntimeRBAC(c.public, bw, account, c.chain).roleConfigBatchRequestAndApprove(metaTx, { from })
   await settle(c, account, res)
+  return res.hash
 }
 
-export async function guardConfigBatch(c: Clients, account: Address, actions: GuardConfigAction[], s: ConfigSigners) {
+export async function guardConfigBatch(c: Clients, account: Address, actions: GuardConfigAction[], s: ConfigSigners): Promise<Hex> {
   const def = getOfficialAddress(officialNetwork(c), 'GuardControllerDefinitions')
-  await configBatch(c, account, 'guard', guardConfigBatchExecutionParams(c.public, def, actions), s)
+  return configBatch(c, account, 'guard', guardConfigBatchExecutionParams(c.public, def, actions), s)
 }
 
 export type RoleAction =
@@ -171,7 +172,7 @@ export type RoleAction =
   | { kind: 'ADD_WALLET'; role: Hex; wallet: Address }
   | { kind: 'ADD_FUNCTION_TO_ROLE'; role: Hex; selector: Hex; actions: TxAction[]; handlerForSelectors: Hex[] }
 
-export async function roleConfigBatch(c: Clients, account: Address, actions: RoleAction[], s: ConfigSigners) {
+export async function roleConfigBatch(c: Clients, account: Address, actions: RoleAction[], s: ConfigSigners): Promise<Hex> {
   const def = getOfficialAddress(officialNetwork(c), 'RuntimeRBACDefinitions')
   const encoded: RoleConfigAction[] = actions.map((a) => {
     switch (a.kind) {
@@ -190,19 +191,25 @@ export async function roleConfigBatch(c: Clients, account: Address, actions: Rol
         }
     }
   })
-  await configBatch(c, account, 'role', roleConfigBatchExecutionParams(c.public, def, encoded), s)
+  return configBatch(c, account, 'role', roleConfigBatchExecutionParams(c.public, def, encoded), s)
 }
 
 /**
  * §7.3.2: guard batch (REGISTER_FUNCTION, ADD_TARGET_TO_WHITELIST), then role batch (CREATE_ROLE, ADD_WALLET,
  * ADD_FUNCTION_TO_ROLE). Apply once: grants on the built-in handler selectors are not revocable on chain.
+ * Returns both batches' tx hashes.
  */
-export async function applyPermissionPlan(c: Clients, account: Address, plan: PermissionPlan, s: ConfigSigners): Promise<void> {
+export async function applyPermissionPlan(
+  c: Clients,
+  account: Address,
+  plan: PermissionPlan,
+  s: ConfigSigners,
+): Promise<{ guardBatch: Hex; roleBatch: Hex }> {
   const { owned, guard } = wrappers(c, account, s.ownerKey)
   assertRoleWalletsSeparate(plan, { owner: await owned.owner(), broadcasters: await owned.getBroadcasters(), recovery: await owned.getRecovery() })
 
   const def = getOfficialAddress(officialNetwork(c), 'GuardControllerDefinitions')
-  await guardConfigBatch(c, account, [
+  const guardBatch = await guardConfigBatch(c, account, [
     ...plan.functions.map((f) => ({ actionType: GuardConfigActionType.REGISTER_FUNCTION, data: encodeRegisterFunction(c.public, def, f.signature, f.operationName, f.actions) })),
     ...plan.whitelist.map((w) => ({ actionType: GuardConfigActionType.ADD_TARGET_TO_WHITELIST, data: encodeAddTargetToWhitelist(c.public, def, w.selector, w.target) })),
   ], s)
@@ -212,11 +219,12 @@ export async function applyPermissionPlan(c: Clients, account: Address, plan: Pe
   for (const g of plan.grants) {
     grants.push({ kind: 'ADD_FUNCTION_TO_ROLE', role: roleHash(g.role), selector: g.selector, actions: g.actions, handlerForSelectors: await resolveHandlerForSelectors(guard, g.selector) })
   }
-  await roleConfigBatch(c, account, [
+  const roleBatch = await roleConfigBatch(c, account, [
     ...plan.roles.map((r): RoleAction => ({ kind: 'CREATE_ROLE', name: r.name, maxWallets: BigInt(r.maxWallets) })),
     ...plan.roles.map((r): RoleAction => ({ kind: 'ADD_WALLET', role: roleHash(r.name), wallet: r.wallet })),
     ...grants,
   ], s)
+  return { guardBatch, roleBatch }
 }
 
 /**

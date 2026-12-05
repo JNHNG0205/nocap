@@ -61,9 +61,10 @@ async function main() {
     case 'mint': {
       const ownerKey = key('GOV_OWNER_KEY')
       const k = { ownerKey, broadcaster: addr('GOV_BROADCASTER_KEY'), recovery: addr('GOV_RECOVERY_KEY') }
-      d.account = await mintAccount(c, k)
+      const minted = await mintAccount(c, k)
+      d.account = minted.account
       Object.assign(d, { owner: privateKeyToAccount(ownerKey).address, broadcaster: k.broadcaster, recovery: k.recovery })
-      record(d, 'mint', {})
+      record(d, 'mint', { hash: minted.hash })
       console.log('account', d.account, `${EXPLORER}/address/${d.account}`)
       break
     }
@@ -80,9 +81,10 @@ async function main() {
       }
       const account = needAccount(d)
       const plan = buildPermissionPlan(targets, roles)
-      await applyPermissionPlan(c, account, plan, { ownerKey: key('GOV_OWNER_KEY'), broadcasterKey: key('GOV_BROADCASTER_KEY') })
+      const txs = await applyPermissionPlan(c, account, plan, { ownerKey: key('GOV_OWNER_KEY'), broadcasterKey: key('GOV_BROADCASTER_KEY') })
       Object.assign(d, { targets, roles })
-      record(d, 'configure', {})
+      record(d, 'configure:guard-batch', { hash: txs.guardBatch })
+      record(d, 'configure:role-batch', { hash: txs.roleBatch })
       const r = await readiness(c, account, plan)
       console.log(r.report)
       if (!r.ready) process.exitCode = 1
