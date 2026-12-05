@@ -18,25 +18,25 @@ import {
 import { mnemonicToAccount } from 'viem/accounts'
 import { ALL_ERROR_ABI, EngineBlox, explainError, readInnerOutcomes } from '@bloxchain/sdk'
 import { basicFactoryAbi } from '@bloxchain/sdk/abi/BasicFactory'
-import { sellerStakeAbi } from '@nocap/shared'
+import { feedbackAbi, seedListAbi, sellerStakeAbi } from '@nocap/shared'
 import { startAnvil } from '@nocap/shared/testing'
 import { buildPermissionPlan, type PermissionPlan } from '../src/permissions.js'
 import {
   FREEZE_BROADCASTER,
   applyPermissionPlan,
   approveFreeze,
+  assertTargetsDeployed,
   makeClients,
   mintAccount,
   officialFactory,
   readiness,
+  registryHandover,
   requestFreeze,
   roleConfigBatch,
   wrappers,
   type Clients,
 } from '../src/account.js'
 import { approve, cancel, requestCall } from '../src/actions.js'
-import { feedbackAbi, seedListAbi } from '@nocap/shared'
-import { assertTargetsDeployed, registryHandover } from '../src/account.js'
 
 const FORK_URL = process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com'
 const DAY = 86_400
@@ -86,7 +86,7 @@ async function revertOf(p: Promise<unknown>): Promise<{ errorName: string; args:
   throw new Error('expected a revert, but the call succeeded')
 }
 
-describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clone)', () => {
+describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clone)', { timeout: 120_000 }, () => {
   let anvil: Awaited<ReturnType<typeof startAnvil>>
   let c: Clients
   let test: ReturnType<typeof createTestClient>
@@ -342,7 +342,7 @@ describe.skipIf(!reachable)('full plan in one configure run: SeedList, Feedback,
     }
     account = (await mintAccount(c, { ownerKey: owner.key, broadcaster: broadcaster.address, recovery: recovery.address })).account
 
-    const token = await deploy('MockBurnableToken')
+    const token = await deploy('MockUSDC')
     // Role A's registry starts under an interim deployer, then hands over once (EvaluatorRegistry.handOverGovernance).
     const registry = await deploy('EvaluatorRegistry', [deployer.address, [approvedEvaluator.address]])
     targets = {
