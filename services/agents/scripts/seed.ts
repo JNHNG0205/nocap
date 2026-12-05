@@ -24,7 +24,7 @@ import {
 } from 'viem'
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from 'viem/accounts'
 import { foundry, sepolia } from 'viem/chains'
-import { confirmDelivery, fetchDelivery, fsIpfs, getJob, hireAgent, type ToolContext } from '@nocap/agent-tools'
+import { confirmDelivery, fetchDelivery, fsIpfs, getJob, hireAgent, pinataIpfs, type ToolContext } from '@nocap/agent-tools'
 import { loadAddresses, type Addresses, type Chain } from '@nocap/shared/addresses'
 import { generateEncryptionKeyPair, type DisputeReveal } from '@nocap/shared/delivery'
 import { JobState } from '@nocap/shared/escrow'
@@ -123,12 +123,15 @@ if (isAnvil) {
   // Addresses go to the run file only; config/addresses.anvil.json belongs to deploy:anvil.
 } else {
   // TODO(D): pinning service for Sepolia/Tachi (decision pending), and C's evaluator intake.
-  fail(`${CHAIN}: not wired yet. Needs an IPFS pinning service (decision pending) and C's evaluator (EVALUATOR_URL).`)
+  // TODO(C): the evaluator's intake for dispute reveals (scenarios 6, 7, 8 settle through it).
+  fail(`${CHAIN}: not wired yet. Needs C's evaluator intake (EVALUATOR_URL).`)
 }
 
 const runDir = new URL(`../.state/${CHAIN}-${addresses.escrow}/`, import.meta.url)
 mkdirSync(runDir, { recursive: true })
-const ipfs = fsIpfs(fileURLToPath(new URL('ipfs/', runDir)))
+const ipfs = isAnvil
+  ? fsIpfs(fileURLToPath(new URL('ipfs/', runDir)))
+  : pinataIpfs({ jwt: process.env.PINATA_JWT ?? fail('PINATA_JWT is required off Anvil'), gateway: process.env.PINATA_GATEWAY ?? fail('PINATA_GATEWAY is required off Anvil') })
 const ctx = (id: string): ToolContext => ({ client, wallet: walletFor(id), addresses, ipfs })
 const encKeys = new Map<string, ReturnType<typeof generateEncryptionKeyPair>>()
 const encKey = (id: string) => encKeys.get(id) ?? encKeys.set(id, generateEncryptionKeyPair()).get(id)!

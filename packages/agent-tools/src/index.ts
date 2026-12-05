@@ -21,7 +21,7 @@ import {
 } from 'viem'
 import type { Ipfs } from './ipfs.js'
 
-export { fsIpfs, memoryIpfs, type Ipfs } from './ipfs.js'
+export { fsIpfs, memoryIpfs, pinataIpfs, type Ipfs, type PinataOptions } from './ipfs.js'
 
 export type ToolContext = {
   client: PublicClient
