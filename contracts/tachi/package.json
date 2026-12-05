@@ -1,0 +1,28 @@
+{
+  "name": "@nocap/tachi-deploy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy:tachi": "tsx --env-file-if-exists=../.env deploy.ts",
+    "typecheck": "tsc --noEmit",
+    "fund:tachi": "tsx --env-file-if-exists=../.env fund.ts",
+    "demo:tachi": "tsx --env-file-if-exists=../.env demo.ts",
+    "demo:sepolia": "tsx --env-file-if-exists=../.env sepolia-demo.ts"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "@tachibtc/tachi-sdk-ts": "0.3.0",
+    "@tachibtc/taurus-vault-core": "0.4.1",
+    "@tachibtc/taurus-wallet-aggregator": "0.4.5",
+    "multiformats": "^14.0.8",
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

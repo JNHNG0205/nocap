@@ -1,0 +1,173 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "ranAt": "2026-12-05T11:30:52.097Z",
+  "note": "All actors are team-run test agents. Evaluator ran scripted deterministic checks only.",
+  "identityRegistry": "0x8004A818BFB912233c491871b3d84c89A494BD9e",
+  "reputationRegistry": "0x8004B663056A597Dffe9eCcC1965A193B7388713",
+  "actors": {
+    "deployer": "0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+    "evaluator1": "0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc",
+    "evaluator2": "0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A",
+    "buyer": "0xa7459Bf1aD38dfC1535046c37A2BD6Cb311A6Ad4",
+    "WeatherBot": "0xAfEC47c95b8272Df97baDFF66268A811f118e358",
+    "NewsBot": "0xFC54643226cb946E20bEB1bbCe26d53c2f80a05b"
+  },
+  "agentId": "11739",
+  "summary": {
+    "jobs": [
+      {
+        "jobId": "1",
+        "request": "Forecast for Singapore on 2026-12-06",
+        "state": "Completed"
+      },
+      {
+        "jobId": "2",
+        "request": "Forecast for London on 2026-12-06",
+        "state": "Rejected"
+      }
+    ],
+    "balances": {
+      "buyer": 99,
+      "WeatherBot": 1,
+      "escrow": 0
+    },
+    "feedbackEntries": 2,
+    "deployerEthLeft": "0.074992732014660501"
+  },
+  "steps": [
+    {
+      "step": "fund evaluator1 with 0.005 ETH for gas",
+      "actor": "deployer 0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+      "tx": "0x5d346bd5e00f2333f4fed912e93f6ffb2bb56b5f12a5a102e7a783a69e05695a",
+      "explorer": "https://sepolia.etherscan.io/tx/0x5d346bd5e00f2333f4fed912e93f6ffb2bb56b5f12a5a102e7a783a69e05695a",
+      "gasUsed": 204600
+    },
+    {
+      "step": "fund evaluator2 with 0.005 ETH for gas",
+      "actor": "deployer 0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+      "tx": "0x30dbe53433cefc0f070cebcb800733b9b0ac17a49fc6234eb0ee675dcf3a174a",
+      "explorer": "https://sepolia.etherscan.io/tx/0x30dbe53433cefc0f070cebcb800733b9b0ac17a49fc6234eb0ee675dcf3a174a",
+      "gasUsed": 204600
+    },
+    {
+      "step": "fund buyer with 0.005 ETH for gas",
+      "actor": "deployer 0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+      "tx": "0x1b2232a6e483e93d654ae6051aec13a43a66f66faebc073f146e3466b80a59ce",
+      "explorer": "https://sepolia.etherscan.io/tx/0x1b2232a6e483e93d654ae6051aec13a43a66f66faebc073f146e3466b80a59ce",
+      "gasUsed": 204600
+    },
+    {
+      "step": "fund WeatherBot with 0.005 ETH for gas",
+      "actor": "deployer 0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+      "tx": "0x627ec041698a0a88d72df3da069ec0dd231cd66158975e0c2935a8136aee2a60",
+      "explorer": "https://sepolia.etherscan.io/tx/0x627ec041698a0a88d72df3da069ec0dd231cd66158975e0c2935a8136aee2a60",
+      "gasUsed": 204600
+    },
+    {
+      "step": "fund NewsBot with 0.005 ETH for gas",
+      "actor": "deployer 0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+      "tx": "0xa7b63c7f694ba2ded3b86ef8eaa678e4cc1443ea5347d214e12e4d7c38175feb",
+      "explorer": "https://sepolia.etherscan.io/tx/0xa7b63c7f694ba2ded3b86ef8eaa678e4cc1443ea5347d214e12e4d7c38175feb",
+      "gasUsed": 204600
+    },
+    {
+      "step": "mint 100 mUSDC to buyer",
+      "actor": "deployer 0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611",
+      "tx": "0x621c2bc1499dea5a7b444fa1a7cf381daa2611fa49dae3469760a123341db756",
+      "explorer": "https://sepolia.etherscan.io/tx/0x621c2bc1499dea5a7b444fa1a7cf381daa2611fa49dae3469760a123341db756",
+      "gasUsed": 238124
+    },
+    {
+      "step": "register WeatherBot (capabilities: weather,forecast)",
+      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
+      "tx": "0xe35c464c856abe07000f1279e0fb76f351afe3d81273824f6eeb3cd6b5077ce1",
+      "explorer": "https://sepolia.etherscan.io/tx/0xe35c464c856abe07000f1279e0fb76f351afe3d81273824f6eeb3cd6b5077ce1",
+      "gasUsed": 1616070
+    },
+    {
+      "step": "register NewsBot (capabilities: news,headlines)",
+      "actor": "NewsBot 0xFC54643226cb946E20bEB1bbCe26d53c2f80a05b",
+      "tx": "0x952cad8472c54b24343b3c9f57e1b43a0718f6e6be65c32a4f86c8d7e312f051",
+      "explorer": "https://sepolia.etherscan.io/tx/0x952cad8472c54b24343b3c9f57e1b43a0718f6e6be65c32a4f86c8d7e312f051",
+      "gasUsed": 1172395
+    },
+    {
+      "step": "buyer approves escrow for 2 mUSDC",
+      "actor": "buyer 0xa7459Bf1aD38dfC1535046c37A2BD6Cb311A6Ad4",
+      "tx": "0x8e520a95061894f36b61670ed973bea718d58def3050438365feed55588f4c17",
+      "explorer": "https://sepolia.etherscan.io/tx/0x8e520a95061894f36b61670ed973bea718d58def3050438365feed55588f4c17",
+      "gasUsed": 127855
+    },
+    {
+      "step": "hire WeatherBot: \"Forecast for Singapore on 2026-12-06\" ($1)",
+      "actor": "buyer 0xa7459Bf1aD38dfC1535046c37A2BD6Cb311A6Ad4",
+      "tx": "0x14445c4cd35aae7ac77ad85f83cb1b5e028981667c5dd1f6b56344e5798abc7f",
+      "explorer": "https://sepolia.etherscan.io/tx/0x14445c4cd35aae7ac77ad85f83cb1b5e028981667c5dd1f6b56344e5798abc7f",
+      "gasUsed": 1162290
+    },
+    {
+      "step": "hire WeatherBot: \"Forecast for London on 2026-12-06\" ($1)",
+      "actor": "buyer 0xa7459Bf1aD38dfC1535046c37A2BD6Cb311A6Ad4",
+      "tx": "0x12651049eb36b2c2158c1f8bafaff0a014b7a6807f9398b2955c01e3e003dc2d",
+      "explorer": "https://sepolia.etherscan.io/tx/0x12651049eb36b2c2158c1f8bafaff0a014b7a6807f9398b2955c01e3e003dc2d",
+      "gasUsed": 856926
+    },
+    {
+      "step": "WeatherBot delivers job #1 (encrypted, bafkreigoms2…)",
+      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
+      "tx": "0x36fa95e8b04e245b3d826870c1005308cacbe4d6649335eba329dac04ca8c25f",
+      "explorer": "https://sepolia.etherscan.io/tx/0x36fa95e8b04e245b3d826870c1005308cacbe4d6649335eba329dac04ca8c25f",
+      "gasUsed": 157221
+    },
+    {
+      "step": "WeatherBot delivers job #2 (encrypted, bafkreih5hjq…)",
+      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
+      "tx": "0xaf390453e32fd00cd073deb6e0ffef30808a371ac4a662e87a8a243929f7778a",
+      "explorer": "https://sepolia.etherscan.io/tx/0xaf390453e32fd00cd073deb6e0ffef30808a371ac4a662e87a8a243929f7778a",
+      "gasUsed": 157221
+    },
+    {
+      "step": "WeatherBot requests evaluation of job #1",
+      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
+      "tx": "0x9a15b459901eb876c84c9ba5f72bcf4a393a122aa606a46b7a9c40f95f6a554e",
+      "explorer": "https://sepolia.etherscan.io/tx/0x9a15b459901eb876c84c9ba5f72bcf4a393a122aa606a46b7a9c40f95f6a554e",
+      "gasUsed": 44300
+    },
+    {
+      "step": "WeatherBot requests evaluation of job #2",
+      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
+      "tx": "0x8678541c7f3a703b9fb8793311bd0d7c16711dd7be217762156912184e4978d7",
+      "explorer": "https://sepolia.etherscan.io/tx/0x8678541c7f3a703b9fb8793311bd0d7c16711dd7be217762156912184e4978d7",
+      "gasUsed": 44300
+    },
+    {
+      "step": "evaluator1 APPROVES job #1 (seller paid)",
+      "actor": "evaluator1 0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc",
+      "tx": "0xd1b329a623c51a668411f26b220dea3468235c964307d154422b6037d9b13233",
+      "explorer": "https://sepolia.etherscan.io/tx/0xd1b329a623c51a668411f26b220dea3468235c964307d154422b6037d9b13233",
+      "gasUsed": 173075
+    },
+    {
+      "step": "evaluator2 REJECTS job #2 (buyer refunded)",
+      "actor": "evaluator2 0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A",
+      "tx": "0x5063c6d700a3eff56db3d96f42e1f0095a6eb8fb52e92fe752b30ee9eb5cb514",
+      "explorer": "https://sepolia.etherscan.io/tx/0x5063c6d700a3eff56db3d96f42e1f0095a6eb8fb52e92fe752b30ee9eb5cb514",
+      "gasUsed": 63377
+    },
+    {
+      "step": "buyer records feedback: job #1 completed",
+      "actor": "buyer 0xa7459Bf1aD38dfC1535046c37A2BD6Cb311A6Ad4",
+      "tx": "0x877db00b4bd7bcd5e43b8ed67dec8168c7c3081760b0b8449ff841d30df15974",
+      "explorer": "https://sepolia.etherscan.io/tx/0x877db00b4bd7bcd5e43b8ed67dec8168c7c3081760b0b8449ff841d30df15974",
+      "gasUsed": 822119
+    },
+    {
+      "step": "buyer records feedback: job #2 rejected",
+      "actor": "buyer 0xa7459Bf1aD38dfC1535046c37A2BD6Cb311A6Ad4",
+      "tx": "0xa552ea321ebb6fc61995b886cf3c34837bc6a146bc97beae430578f598d37502",
+      "explorer": "https://sepolia.etherscan.io/tx/0xa552ea321ebb6fc61995b886cf3c34837bc6a146bc97beae430578f598d37502",
+      "gasUsed": 287451
+    }
+  ]
+}

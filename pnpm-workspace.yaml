@@ -2,8 +2,9 @@ packages:
   - packages/*
   - services/*
   - apps/*
+  - contracts/tachi
 
 allowBuilds:
-  esbuild: false
   sharp: false
   unrs-resolver: false
+  esbuild: false
