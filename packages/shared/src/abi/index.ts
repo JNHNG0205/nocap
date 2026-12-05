@@ -46,6 +46,19 @@ export const sellerStakeAbi = [
   },
   {
     "type": "function",
+    "name": "BURN",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "challengeBond",
     "inputs": [],
     "outputs": [

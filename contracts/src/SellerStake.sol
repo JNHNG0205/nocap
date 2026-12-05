@@ -6,7 +6,7 @@ import {IBurnableERC20} from "./interfaces/IBurnableERC20.sol";
 
 /// @notice Seller stake with two-step withdrawal, link challenges and governed slash (spec §6.2).
 /// Stake funds only go back to the seller (withdraw) or out through executeSlash (onlyGovernance):
-/// challengerShareBps to the challenger, the rest burned. Bonds go to the challenger (slash) or the seller (expiry).
+/// challengerShareBps to the challenger, the rest sent to BURN (0x...dEaD). Bonds go to the challenger (slash) or the seller (expiry).
 contract SellerStake is Governed {
     enum ChallengeStatus { None, Open, Executed, Expired }
 
@@ -24,6 +24,9 @@ contract SellerStake is Governed {
         uint256 amount;
         uint64 readyAt;
     }
+
+    /// @dev MockUSDC has no burn(), so the slashed remainder goes to the dead address (TRD 9.4).
+    address public constant BURN = 0x000000000000000000000000000000000000dEaD;
 
     IBurnableERC20 public immutable token;
     uint256 public immutable challengeBond;
@@ -172,7 +175,7 @@ contract SellerStake is Governed {
         openChallenges[seller]--;
 
         if (!token.transfer(c.challenger, reward + c.bond)) revert TransferFailed();
-        if (burned != 0) token.burn(burned);
+        if (burned != 0 && !token.transfer(BURN, burned)) revert TransferFailed();
         emit SlashExecuted(id, seller, c.buyer, c.challenger, slashed, reward, burned);
     }
 

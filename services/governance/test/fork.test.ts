@@ -112,9 +112,9 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
     const r = await c.public.waitForTransactionReceipt({ hash })
     if (r.status !== 'success') throw new Error(`${functionName} reverted`)
   }
-  const tokenAbi = () => artifact('MockBurnableToken').abi
+  const tokenAbi = () => artifact('MockUSDC').abi
   const balance = (a: Address) => c.public.readContract({ address: token, abi: tokenAbi(), functionName: 'balanceOf', args: [a] }) as Promise<bigint>
-  const supply = () => c.public.readContract({ address: token, abi: tokenAbi(), functionName: 'totalSupply' }) as Promise<bigint>
+  const BURN = '0x000000000000000000000000000000000000dEaD' as Address
   const slashData = (id: bigint, amount: bigint) => encodeFunctionData({ abi: sellerStakeAbi, functionName: 'executeSlash', args: [id, amount] })
   const keys = { ownerKey: owner.key, broadcaster: broadcaster.address, recovery: recovery.address }
 
@@ -139,7 +139,7 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
     account = minted.account
     mintTx = minted.hash
 
-    token = await deploy('MockBurnableToken')
+    token = await deploy('MockUSDC')
     // SellerStake(token, governance, bond 1e6, ttl 3 days, withdrawDelay 1 day, slashMultiple 5, challenger 20%)
     stake = await deploy('SellerStake', [token, account, 1_000_000n, BigInt(3 * DAY), BigInt(DAY), 5, 2000])
     stake2 = await deploy('SellerStake', [token, account, 1_000_000n, BigInt(3 * DAY), BigInt(DAY), 5, 2000])
@@ -233,9 +233,9 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
     expect(String(r.args.target).toLowerCase()).toBe(stake2.toLowerCase())
   })
 
-  it('after evm_increaseTime 86400: executor approve → SlashExecuted (hunter +6e6, supply −20e6)', async () => {
+  it('after evm_increaseTime 86400: executor approve → SlashExecuted (hunter +6e6, BURN +20e6)', async () => {
     const hunterBefore = await balance(hunter.address)
-    const supplyBefore = await supply()
+    const burnBefore = await balance(BURN)
     await warp(DAY + 1)
     const hash = await approve(c, account, executor.key, slashTx)
     const receipt = await c.public.getTransactionReceipt({ hash })
@@ -247,7 +247,7 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
       .find((e) => e.eventName === 'SlashExecuted')
     expect(executed?.args).toMatchObject({ slashed: 25_000_000n, reward: 5_000_000n, burned: 20_000_000n })
     expect((await balance(hunter.address)) - hunterBefore).toBe(6_000_000n)
-    expect(supplyBefore - (await supply())).toBe(20_000_000n)
+    expect((await balance(BURN)) - burnBefore).toBe(20_000_000n)
     expect(await c.public.readContract({ address: stake, abi: sellerStakeAbi, functionName: 'stakeOf', args: [seller.address] })).toBe(25_000_000n)
   })
 

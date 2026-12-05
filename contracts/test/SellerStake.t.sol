@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {SellerStake} from "../src/SellerStake.sol";
 import {Governed} from "../src/governance/Governed.sol";
 import {IBurnableERC20} from "../src/interfaces/IBurnableERC20.sol";
-import {MockBurnableToken} from "./mocks/MockBurnableToken.sol";
+import {MockUSDC} from "../src/MockUSDC.sol";
 
 contract SellerStakeTest is Test {
     event Staked(address indexed seller, uint256 amount, uint256 newStake);
@@ -32,7 +32,8 @@ contract SellerStakeTest is Test {
     );
     event ChallengeExpired(uint256 indexed id, address indexed seller, uint256 bond);
 
-    MockBurnableToken token;
+    MockUSDC token;
+    address constant BURN = 0x000000000000000000000000000000000000dEaD;
     SellerStake ss;
     address gov = address(0x60);
     address seller = address(0x5E11);
@@ -40,7 +41,7 @@ contract SellerStakeTest is Test {
     address challenger = address(0xC4A1);
 
     function setUp() public {
-        token = new MockBurnableToken();
+        token = new MockUSDC();
         ss = new SellerStake(IBurnableERC20(address(token)), gov, 1e6, 3 days, 1 days, 5, 2000);
         token.mint(seller, 100e6);
         vm.prank(seller);
@@ -269,13 +270,12 @@ contract SellerStakeTest is Test {
     function test_executeSlash_payout() public {
         _stake(50e6);
         uint256 id = _submit(5e6);
-        uint256 supply = token.totalSupply();
         vm.expectEmit(true, true, true, true);
         emit SlashExecuted(id, seller, buyer, challenger, 25e6, 5e6, 20e6);
         vm.prank(gov);
         ss.executeSlash(id, 25e6);
         assertEq(token.balanceOf(challenger), 9e6 + 5e6 + 1e6); // 20% reward + bond back
-        assertEq(supply - token.totalSupply(), 20e6);
+        assertEq(token.balanceOf(BURN), 20e6);
         assertEq(ss.stakeOf(seller), 25e6);
         assertEq(token.balanceOf(address(ss)), 25e6);
         assertEq(ss.openChallenges(seller), 0);
@@ -303,7 +303,6 @@ contract SellerStakeTest is Test {
         _stake(50e6);
         uint256 id1 = _submit(1);
         uint256 id2 = _submit(1);
-        uint256 supply = token.totalSupply();
         vm.startPrank(gov);
         // 3 * 2000 / 10000 = 0.6 -> 0 reward, all 3 burned.
         vm.expectEmit(true, true, true, true);
@@ -314,7 +313,7 @@ contract SellerStakeTest is Test {
         emit SlashExecuted(id2, seller, buyer, challenger, 5, 1, 4);
         ss.executeSlash(id2, 5);
         vm.stopPrank();
-        assertEq(supply - token.totalSupply(), 7);
+        assertEq(token.balanceOf(BURN), 7);
         assertEq(token.balanceOf(challenger), 10e6 + 1);
         assertEq(ss.stakeOf(seller), 50e6 - 8);
     }
@@ -430,11 +429,11 @@ contract SellerStakeTest is Test {
 
         uint256 inAmt = stakeAmt + 1e6;
         uint256 chBefore = token.balanceOf(challenger);
-        uint256 supplyBefore = token.totalSupply();
+        uint256 burnBefore = token.balanceOf(BURN);
         vm.prank(gov);
         s2.executeSlash(id, amount);
         uint256 toChallenger = token.balanceOf(challenger) - chBefore;
-        uint256 burned = supplyBefore - token.totalSupply();
+        uint256 burned = token.balanceOf(BURN) - burnBefore;
         uint256 slashed = amount < stakeAmt ? amount : stakeAmt;
 
         assertEq(toChallenger + burned + token.balanceOf(address(s2)), inAmt);
