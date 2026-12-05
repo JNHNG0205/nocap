@@ -172,17 +172,20 @@ export async function hireAgent(ctx: ToolContext, input: HireInput) {
   const [funded] = parseEventLogs({ abi: escrowAbi, eventName: 'JobFunded', logs: receipt.logs })
   if (!funded) throw new Error('fund: no JobFunded event')
   const jobId = funded.args.jobId
-  let sellerResponse: unknown
-  if (input.endpoint) {
-    const res = await fetch(`${input.endpoint}/jobs/${jobId}/request`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ request: input.request }),
-    })
-    sellerResponse = await res.json().catch(() => null)
-    if (!res.ok) throw new Error(`seller refused job ${jobId}: ${res.status} ${JSON.stringify(sellerResponse)}`)
-  }
+  const sellerResponse = input.endpoint ? await postJobRequest(input.endpoint, jobId, input.request) : undefined
   return { jobId, specHash, txHash: receipt.transactionHash, sellerResponse }
+}
+
+/** Sends the request plaintext to the seller (POST /jobs/:jobId/request); the seller checks it against specHash. */
+export async function postJobRequest(endpoint: string, jobId: bigint, request: string): Promise<unknown> {
+  const res = await fetch(`${endpoint}/jobs/${jobId}/request`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ request }),
+  })
+  const body = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(`seller refused job ${jobId}: ${res.status} ${JSON.stringify(body)}`)
+  return body
 }
 
 /**

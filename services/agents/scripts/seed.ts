@@ -4,8 +4,9 @@
 //   anvil --port 8545          (separate terminal)
 //   pnpm --filter @nocap/agents seed            (CHAIN=anvil by default)
 //
-// Env (services/agents/.env, see .env.example): CHAIN, RPC_URL, DEMO_MNEMONIC, EVALUATOR_URL,
-// SELLER_EVALUATE_WHEN_LEFT. Keys only ever come from .env; fresh buyer keys are written to .state/.
+// Env (services/agents/.env, see .env.example): CHAIN, RPC_URL, DEMO_MNEMONIC, PINATA_JWT, PINATA_GATEWAY,
+// EVALUATOR_URL. Keys only ever come from .env; fresh buyer keys are written to .state/.
+// Per-chain timing (expiry, watcher margin, polling): scenarios/deadlines.json.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import {
@@ -16,23 +17,26 @@ import {
   erc20Abi,
   http,
   nonceManager,
+  parseEventLogs,
   parseUnits,
   toHex,
   type Account,
   type Address,
   type Chain as ViemChain,
+  type Hex,
+  type TransactionReceipt,
 } from 'viem'
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from 'viem/accounts'
 import { foundry, sepolia } from 'viem/chains'
-import { confirmDelivery, fetchDelivery, fsIpfs, readJob, hireAgent, pinataIpfs, type ToolContext } from '@nocap/agent-tools'
+import { fetchDelivery, fsIpfs, pinataIpfs, postJobRequest, readJob, type ToolContext } from '@nocap/agent-tools'
 import { loadAddresses, type Addresses, type Chain } from '@nocap/shared/addresses'
-import { generateEncryptionKeyPair, type DisputeReveal } from '@nocap/shared/delivery'
-import { JobState } from '@nocap/shared/escrow'
+import { computeSpecHash, generateEncryptionKeyPair, type DisputeReveal } from '@nocap/shared/delivery'
+import { escrowAbi, JobState } from '@nocap/shared/escrow'
 import { produceHeadlines, newsAgentContext } from '../src/newsbot.js'
 import { seedSellers } from '../src/seed-sellers.js'
 import { createSeller } from '../src/seller.js'
 import { createStandinEvaluator } from '../src/standin-evaluator.js'
-import { deployStub, DEMO_WINDOWS, stubUsdcAbi } from '../src/stub.js'
+import { deployStub, stubUsdcAbi } from '../src/stub.js'
 import { produceForecast, WEATHER_API_URL, weatherAgentContext } from '../src/weatherbot.js'
 
 const ENV_FILE = new URL('../.env', import.meta.url)
@@ -46,7 +50,8 @@ const RPC_URL = process.env.RPC_URL ?? (isAnvil ? 'http://127.0.0.1:8545' : fail
 const ANVIL_MNEMONIC = 'test test test test test test test test test test test junk'
 const MNEMONIC = process.env.DEMO_MNEMONIC ?? (isAnvil ? ANVIL_MNEMONIC : fail('DEMO_MNEMONIC is required off Anvil'))
 const HD_OFFSET = process.env.DEMO_MNEMONIC ? 0 : 100
-const EVALUATE_WHEN_LEFT = Number(process.env.SELLER_EVALUATE_WHEN_LEFT ?? 270)
+type Timing = { expirySeconds: number; evaluateWhenSecondsLeft: number; pollMs: number; settleTimeoutSeconds: number; stubWindows?: { confirm: number; evaluation: number; final: number } }
+const timing = (JSON.parse(readFileSync(new URL('../scenarios/deadlines.json', import.meta.url), 'utf8')) as Record<string, Timing>)[CHAIN] ?? fail(`no timing for ${CHAIN} in scenarios/deadlines.json`)
 const OUTAGE_URL = 'http://127.0.0.1:1/v1/forecast' // induced, labelled outage for scenario 8 (nothing listens on port 1)
 
 function fail(msg: string): never {
@@ -118,7 +123,7 @@ const walletFor = (id: string) => createWalletClient({ account: acct(id), chain,
 let addresses = preAddresses
 if (isAnvil) {
   const deployer = privateKeyToAccount(toHex(mnemonicToAccount(ANVIL_MNEMONIC, { addressIndex: 0 }).getHdKey().privateKey!), { nonceManager })
-  const deployed = await deployStub(createWalletClient({ account: deployer, chain, transport: http(RPC_URL) }), client, [acct('evaluator-standin').address], DEMO_WINDOWS)
+  const deployed = await deployStub(createWalletClient({ account: deployer, chain, transport: http(RPC_URL) }), client, [acct('evaluator-standin').address], timing.stubWindows ?? fail('deadlines.json: anvil.stubWindows missing'))
   addresses = { chainId: chain.id, ...deployed }
   // Addresses go to the run file only; config/addresses.anvil.json belongs to deploy:anvil.
 } else {
@@ -157,13 +162,13 @@ for (const [id, def] of Object.entries(sellerDefs)) {
     price: PRICE,
     produce: def.produce,
     stateFile: fileURLToPath(new URL(`sellers/${id}.json`, runDir)),
-    evaluateWhenSecondsLeft: EVALUATE_WHEN_LEFT,
+    evaluateWhenSecondsLeft: timing.evaluateWhenSecondsLeft,
     sendReveal,
     log: (m) => log(`[${id}] ${m}`),
   })
   const server = await seller.listen(0)
   endpoints.set(id, `http://127.0.0.1:${(server.address() as { port: number }).port}`)
-  stops.push(seller.startWatcher(2000), () => server.close())
+  stops.push(seller.startWatcher(timing.pollMs), () => server.close())
 }
 
 // Anvil only mines on transactions, so chain time would freeze while sellers wait on confirmDeadline.
@@ -225,6 +230,27 @@ async function send(id: string, write: Parameters<ReturnType<typeof walletFor>['
   if (r.status !== 'success') fail(`${id}: ${write.functionName} reverted (${hash})`)
 }
 
+/**
+ * Sends one wallet's transactions back to back with nonces assigned here (pending count once, then +1),
+ * without waiting for each receipt; then waits for all of them. Only used for wallets this script alone
+ * sends from at that moment (buyers). Sellers keep viem's local nonce manager for concurrent deliveries.
+ */
+async function sendBatch(id: string, writes: Record<string, unknown>[]): Promise<TransactionReceipt[]> {
+  const w = walletFor(id)
+  let nonce = await client.getTransactionCount({ address: acct(id).address, blockTag: 'pending' })
+  const hashes: Hex[] = []
+  for (const write of writes) hashes.push(await w.writeContract({ ...write, nonce: nonce++ } as never))
+  const receipts = await Promise.all(hashes.map((hash) => client.waitForTransactionReceipt({ hash })))
+  const bad = receipts.find((r) => r.status !== 'success')
+  if (bad) fail(`${id}: batch transaction reverted (${bad.transactionHash})`)
+  return receipts
+}
+
+/** Runs fn over items, at most `size` at a time (keeps Pinata and the seller's endpoint within limits). */
+async function inChunks<T>(items: T[], size: number, fn: (item: T, index: number) => Promise<unknown>) {
+  for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map((x, j) => fn(x, i + j)))
+}
+
 async function waitSettled(seller: string) {
   const mine = jobs.filter((j) => j.seller === seller)
   for (let i = 0; ; i++) {
@@ -232,8 +258,8 @@ async function waitSettled(seller: string) {
     const open = states.filter((s) => s < JobState.Completed).length
     if (!open) return
     if (i % 10 === 0) log(`settle: ${open} ${seller} jobs still open`)
-    if (i > 600) fail(`settle: ${open} jobs never settled`)
-    await new Promise((r) => setTimeout(r, 2000))
+    if (i * timing.pollMs > timing.settleTimeoutSeconds * 1000) fail(`settle: ${open} jobs never settled`)
+    await new Promise((r) => setTimeout(r, timing.pollMs))
   }
 }
 
@@ -261,18 +287,22 @@ for (const s of manifest.steps) {
           approved.delete(b)
           await send(b, { address: addresses.usdc, abi: erc20Abi, functionName: 'approve', args: [addresses.escrow, usd(spend.get(b)!)] } as never)
         }
-        for (let i = 0; i < s.count!; i++) {
-          const { jobId } = await hireAgent(ctx(b), {
-            seller: acct(s.seller!).address,
-            request: requestFor(s.seller!, i),
-            agentContext: sellerDefs[s.seller!].agentContext,
-            amount: PRICE,
-            buyerEncPk: encKey(b).publicKey,
-            endpoint: endpoints.get(s.seller!),
-          })
-          jobs.push({ scenario: s.scenario!, buyer: b, seller: s.seller!, jobId: jobId.toString() })
-          if (s.confirm) await confirmDelivery(ctx(b), { jobId, buyerSk: encKey(b).secretKey })
-          else await fetchDelivery(ctx(b), { jobId, buyerSk: encKey(b).secretKey }) // takes the data, doesn't confirm
+        // Same effect as hire_agent + confirm_delivery per job, batched so a 40-job buyer takes a few
+        // blocks on Sepolia instead of three blocks per job.
+        const requests = Array.from({ length: s.count! }, (_, i) => requestFor(s.seller!, i))
+        const agentContext = sellerDefs[s.seller!].agentContext
+        const expiry = (await client.getBlock()).timestamp + BigInt(timing.expirySeconds)
+        const funded = await sendBatch(b, requests.map((r) => ({
+          address: addresses.escrow, abi: escrowAbi, functionName: 'fund',
+          args: [acct(s.seller!).address, PRICE, expiry, computeSpecHash(r, agentContext), encKey(b).publicKey],
+        })))
+        const jobIds = funded.map((r) => parseEventLogs({ abi: escrowAbi, eventName: 'JobFunded', logs: r.logs })[0].args.jobId)
+        for (const id of jobIds) jobs.push({ scenario: s.scenario!, buyer: b, seller: s.seller!, jobId: id.toString() })
+        await inChunks(jobIds, 10, (id, i) => postJobRequest(endpoints.get(s.seller!)!, id, requests[i]))
+        // Fetch, check keccak256 against ciphertextHash, decrypt: every buyer takes the data.
+        await inChunks(jobIds, 10, (jobId) => fetchDelivery(ctx(b), { jobId, buyerSk: encKey(b).secretKey }))
+        if (s.confirm) {
+          await sendBatch(b, jobIds.map((id) => ({ address: addresses.escrow, abi: escrowAbi, functionName: 'confirm', args: [id] })))
         }
       }),
     )
