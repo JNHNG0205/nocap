@@ -17,9 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { x25519 } from "@noble/curves/ed25519.js";
-import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 as nobleSha256 } from "@noble/hashes/sha2.js";
+import { encrypt } from "./delivery.ts";
 import { CID } from "multiformats/cid";
 import * as raw from "multiformats/codecs/raw";
 import { sha256 } from "multiformats/hashes/sha2";
@@ -82,17 +80,6 @@ const eventsOf = (s: Sent, contractAbi: Abi) =>
       return [];
     }
   });
-
-// ---------- encrypted delivery (TRD 4) ----------
-// ECIES: X25519 with a seller-generated ephemeral key, HKDF-SHA256, XChaCha20-Poly1305.
-// Wire format: ephemeralPub(32) || nonce(24) || ciphertext. Key info string "nocap-delivery-v1".
-
-function encrypt(plaintext: Uint8Array, recipientPub: Uint8Array, ephPriv: Uint8Array, nonce: Uint8Array) {
-  const ephPub = x25519.getPublicKey(ephPriv);
-  const shared = x25519.getSharedSecret(ephPriv, recipientPub);
-  const key = hkdf(nobleSha256, shared, concat([ephPub, recipientPub]), toBytes("nocap-delivery-v1"), 32);
-  return concat([ephPub, nonce, xchacha20poly1305(key, nonce).encrypt(plaintext)]);
-}
 
 // ---------- 0. fund the actors' gas, mint test USDC to the buyer ----------
 
