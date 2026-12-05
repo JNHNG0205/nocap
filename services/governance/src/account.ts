@@ -105,6 +105,7 @@ export async function mintAccount(
   c: Clients,
   keys: { ownerKey: Hex; broadcaster: Address; recovery: Address },
   timeLockSec = 86_400n,
+  gas?: bigint,
 ): Promise<{ account: Address; hash: Hex }> {
   const owner = addressOf(keys.ownerKey)
   if (new Set([owner, keys.broadcaster, keys.recovery].map(lower)).size !== 3) {
@@ -114,7 +115,9 @@ export async function mintAccount(
   const factory = new BasicFactory(c.public, c.wallet(keys.ownerKey), officialFactory(c), c.chain, basicFactorySendGasLimit(network))
   const res = await factory.cloneBlox(
     { initialOwner: owner, broadcaster: keys.broadcaster, recovery: keys.recovery, timeLockPeriodSec: timeLockSec },
-    { from: owner },
+    // Sepolia's raised-gas fork: a mint uses ~76.7M gas and public nodes cap eth_call below that, so a given
+    // gas limit is sent as-is without the node pre-flight. waitForTransactionAndAssertInner still checks the result.
+    gas === undefined ? { from: owner } : { from: owner, gas: gas.toString(), simulationMode: 'skip' as const },
   )
   const receipt = await waitForTransactionAndAssertInner(c.public, res.hash, { abi: ERRORS })
   const account = factory.cloneAddressFromReceipt(receipt)
@@ -171,6 +174,7 @@ async function configBatch(
   kind: 'guard' | 'role',
   executionParams: Hex,
   s: ConfigSigners,
+  gas?: bigint,
 ): Promise<Hex> {
   const ownerW = c.wallet(s.ownerKey)
   const owner = ownerW.account!.address
@@ -188,17 +192,20 @@ async function configBatch(
 
   const bw = c.wallet(s.broadcasterKey)
   const from = bw.account!.address
+  // The account catches an inner revert, so eth_estimateGas can settle on a limit at which the inner config work
+  // runs out of gas while the outer call "succeeds". On raised-gas Sepolia, pass an explicit limit.
+  const send = gas === undefined ? { from } : { from, gas: gas.toString() }
   const res =
     kind === 'guard'
-      ? await new GuardController(c.public, bw, account, c.chain).guardConfigBatchRequestAndApprove(metaTx, { from })
-      : await new RuntimeRBAC(c.public, bw, account, c.chain).roleConfigBatchRequestAndApprove(metaTx, { from })
+      ? await new GuardController(c.public, bw, account, c.chain).guardConfigBatchRequestAndApprove(metaTx, send)
+      : await new RuntimeRBAC(c.public, bw, account, c.chain).roleConfigBatchRequestAndApprove(metaTx, send)
   await settle(c, account, res)
   return res.hash
 }
 
-export async function guardConfigBatch(c: Clients, account: Address, actions: GuardConfigAction[], s: ConfigSigners): Promise<Hex> {
+export async function guardConfigBatch(c: Clients, account: Address, actions: GuardConfigAction[], s: ConfigSigners, gas?: bigint): Promise<Hex> {
   const def = getOfficialAddress(officialNetwork(c), 'GuardControllerDefinitions')
-  return configBatch(c, account, 'guard', guardConfigBatchExecutionParams(c.public, def, actions), s)
+  return configBatch(c, account, 'guard', guardConfigBatchExecutionParams(c.public, def, actions), s, gas)
 }
 
 export type RoleAction =
@@ -206,7 +213,7 @@ export type RoleAction =
   | { kind: 'ADD_WALLET'; role: Hex; wallet: Address }
   | { kind: 'ADD_FUNCTION_TO_ROLE'; role: Hex; selector: Hex; actions: TxAction[]; handlerForSelectors: Hex[] }
 
-export async function roleConfigBatch(c: Clients, account: Address, actions: RoleAction[], s: ConfigSigners): Promise<Hex> {
+export async function roleConfigBatch(c: Clients, account: Address, actions: RoleAction[], s: ConfigSigners, gas?: bigint): Promise<Hex> {
   const def = getOfficialAddress(officialNetwork(c), 'RuntimeRBACDefinitions')
   const encoded: RoleConfigAction[] = actions.map((a) => {
     switch (a.kind) {
@@ -225,7 +232,7 @@ export async function roleConfigBatch(c: Clients, account: Address, actions: Rol
         }
     }
   })
-  return configBatch(c, account, 'role', roleConfigBatchExecutionParams(c.public, def, encoded), s)
+  return configBatch(c, account, 'role', roleConfigBatchExecutionParams(c.public, def, encoded), s, gas)
 }
 
 /**
@@ -239,7 +246,7 @@ export async function applyPermissionPlan(
   account: Address,
   plan: PermissionPlan,
   s: ConfigSigners,
-  opts: { allowPartial?: boolean } = {},
+  opts: { allowPartial?: boolean; gas?: bigint } = {},
 ): Promise<{ guardBatch: Hex; roleBatch: Hex }> {
   // Handler grants can't be re-applied, so a partial plan would lock the missing targets out for good.
   const gaps = incompleteFunctions(plan)
@@ -251,7 +258,7 @@ export async function applyPermissionPlan(
   const guardBatch = await guardConfigBatch(c, account, [
     ...plan.functions.map((f) => ({ actionType: GuardConfigActionType.REGISTER_FUNCTION, data: encodeRegisterFunction(c.public, def, f.signature, f.operationName, f.actions) })),
     ...plan.whitelist.map((w) => ({ actionType: GuardConfigActionType.ADD_TARGET_TO_WHITELIST, data: encodeAddTargetToWhitelist(c.public, def, w.selector, w.target) })),
-  ], s)
+  ], s, opts.gas)
 
   // Resolve after the guard batch: runtime-registered selectors need handlerForSelectors = [selector] (strict schema).
   const grants: RoleAction[] = []
@@ -262,7 +269,7 @@ export async function applyPermissionPlan(
     ...plan.roles.map((r): RoleAction => ({ kind: 'CREATE_ROLE', name: r.name, maxWallets: BigInt(r.maxWallets) })),
     ...plan.roles.map((r): RoleAction => ({ kind: 'ADD_WALLET', role: roleHash(r.name), wallet: r.wallet })),
     ...grants,
-  ], s)
+  ], s, opts.gas)
   return { guardBatch, roleBatch }
 }
 

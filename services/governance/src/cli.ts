@@ -59,9 +59,12 @@ async function main() {
 
   switch (cmd) {
     case 'mint': {
+      // mint [gas=100000000]  On raised-gas Sepolia the mint uses ~76.7M gas, more than public nodes simulate.
+      const gas = kv(args).gas
+      if (gas !== undefined && !/^\d+$/.test(gas)) throw new Error('gas must be a whole number')
       const ownerKey = key('GOV_OWNER_KEY')
       const k = { ownerKey, broadcaster: addr('GOV_BROADCASTER_KEY'), recovery: addr('GOV_RECOVERY_KEY') }
-      const minted = await mintAccount(c, k)
+      const minted = await mintAccount(c, k, 86_400n, gas === undefined ? undefined : BigInt(gas))
       d.account = minted.account
       Object.assign(d, { owner: privateKeyToAccount(ownerKey).address, broadcaster: k.broadcaster, recovery: k.recovery })
       record(d, 'mint', { hash: minted.hash })
@@ -84,7 +87,9 @@ async function main() {
       // configure sellerStake=0x… evaluatorRegistry=0x… seedList=0x… feedback=0x… [evaluator=0x… admin=0x… executor=0x…]
       // ONE run with all four targets: handler grants can't be re-applied (TRD 9.2–9.3). Prechecked before any tx.
       // Role wallets default to the addresses of GOV_EVALUATOR_KEY / GOV_ADMIN_KEY / GOV_EXECUTOR_KEY.
+      // [gas=60000000]: explicit limit per batch (raised-gas Sepolia; the node's estimate starves the inner call).
       const a = kv(args)
+      if (a.gas !== undefined && !/^\d+$/.test(a.gas)) throw new Error('gas must be a whole number')
       const given: Partial<GovernedTargets> = {}
       for (const t of REQUIRED_TARGETS) if (a[t] ?? d.targets?.[t]) given[t] = asAddress(a[t] ?? d.targets?.[t], t)
       const targets = await assertTargetsDeployed(c, given)
@@ -97,7 +102,7 @@ async function main() {
       const h = await registryHandover(c, targets.evaluatorRegistry, account)
       if (!h.done) console.warn(`note: registry handover not done yet (registry add/remove will fail until then):\n  ${h.call}`)
       const plan = buildPermissionPlan(targets, roles)
-      const txs = await applyPermissionPlan(c, account, plan, { ownerKey: key('GOV_OWNER_KEY'), broadcasterKey: key('GOV_BROADCASTER_KEY') })
+      const txs = await applyPermissionPlan(c, account, plan, { ownerKey: key('GOV_OWNER_KEY'), broadcasterKey: key('GOV_BROADCASTER_KEY') }, { gas: a.gas === undefined ? undefined : BigInt(a.gas) })
       Object.assign(d, { targets, roles })
       record(d, 'configure:guard-batch', { hash: txs.guardBatch })
       record(d, 'configure:role-batch', { hash: txs.roleBatch })
