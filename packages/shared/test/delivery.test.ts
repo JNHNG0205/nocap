@@ -44,6 +44,25 @@ test('aad is 84 bytes BE', () => {
 test('rejects wrong-size buyerPub', () =>
   expect(() => encryptDelivery({ ...base, buyerPub: buyerPub.slice(1) })).toThrow())
 
+const enc = encryptDelivery({ ...base, buyerPub })
+const dargs = { blob: enc, buyerPriv, chainId: base.chainId, escrow: base.escrow, jobId: base.jobId }
+test.each([
+  ['jobId', 8n],
+  ['chainId', 1n],
+  ['escrow', '0x00000000000000000000000000000000000E5C41'],
+])('decrypt with wrong %s throws', (k, v) => expect(() => decryptDelivery({ ...dargs, [k]: v })).toThrow())
+test('tampered blob throws', () => {
+  const t = enc.slice(); t[t.length - 1] ^= 1
+  expect(() => decryptDelivery({ ...dargs, blob: t })).toThrow()
+})
+test('wrong version byte throws', () => {
+  const t = enc.slice(); t[0] = 2
+  expect(() => decryptDelivery({ ...dargs, blob: t })).toThrow()
+})
+test('wrong-size nonce throws', () =>
+  expect(() => encryptDelivery({ ...base, buyerPub, nonce: base.nonce.slice(1) })).toThrow())
+test('odd-length escrow throws', () => expect(() => buildAad(1n, '0x123', 2n)).toThrow())
+
 type Vec = {
   plaintext: string; buyerPriv: Hex; buyerPub: Hex; ephPriv: Hex; ephPub: Hex; nonce: Hex
   chainId: string; escrow: Hex; jobId: string; blob: Hex; ciphertextHash: Hex
@@ -51,7 +70,7 @@ type Vec = {
 const vectors: Vec[] = JSON.parse(readFileSync(new URL('./vectors/delivery-v1.json', import.meta.url), 'utf8'))
 
 test('vectors reproduce', () => {
-  expect(vectors.length).toBe(3)
+  expect(vectors.length).toBe(4)
   for (const v of vectors) {
     const blob = encryptDelivery({
       plaintext: v.plaintext, buyerPub: hexToBytes(v.buyerPub), ephPriv: hexToBytes(v.ephPriv),

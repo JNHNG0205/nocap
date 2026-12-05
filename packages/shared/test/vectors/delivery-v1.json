@@ -37,5 +37,18 @@
     "jobId": "9",
     "blob": "0x011cf579aba45a10ba1d1ef06d91fca2aa9ed0a1150515653155405d0b18cb9a67999999999999999999999999999999999999999999999999438c0c0e174d6c4ee2212d45b2df01b6",
     "ciphertextHash": "0x14907c9cb549f6ad8478a84dd5aacf925e098f3b4834c7309ec89ebe38aa8596"
+  },
+  {
+    "plaintext": "{\"tempC\":21.5,\"city\":\"Paris\"}",
+    "buyerPriv": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "buyerPub": "0x14ca9e4d387bccf35746e0407daaacc6b28a4f8445ef5a5158894db983e24070",
+    "ephPriv": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "ephPub": "0x6b0b616d718e53691236d3be3ce6d44f9d28836426d81305d131f488206f8d2b",
+    "nonce": "0xcccccccccccccccccccccccccccccccccccccccccccccccc",
+    "chainId": "1",
+    "escrow": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "jobId": "42",
+    "blob": "0x016b0b616d718e53691236d3be3ce6d44f9d28836426d81305d131f488206f8d2bcccccccccccccccccccccccccccccccccccccccccccccccccb5a119e4cc5d986ae870195f719017ef5d357a340a951bc34f209f5c8abd3d995715fa0164c03c1faf539c6e9",
+    "ciphertextHash": "0xdb898046ab8af929213b907beb9e0690b8b76a9b13a181b73aa8de81a9d18ffd"
   }
 ]

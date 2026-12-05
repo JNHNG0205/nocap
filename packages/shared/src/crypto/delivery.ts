@@ -11,8 +11,8 @@ const INFO = toBytes('nocap-v1')
 
 /** aad = uint256BE(chainId) || escrow(20 B) || uint256BE(jobId), 84 bytes. */
 export function buildAad(chainId: bigint, escrow: Hex, jobId: bigint): Uint8Array {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(escrow)) throw new Error('escrow must be a 20-byte hex address')
   const addr = hexToBytes(escrow)
-  if (addr.length !== 20) throw new Error('escrow must be 20 bytes')
   return concatBytes(numberToBytes(chainId, { size: 32 }), addr, numberToBytes(jobId, { size: 32 }))
 }
 
