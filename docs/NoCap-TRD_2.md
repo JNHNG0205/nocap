@@ -154,12 +154,12 @@ The `submit` call is the delivery. A seller that never submits can't be paid.
 Job data from events, the seller's `agent-context` record (output format), and the off-chain reveal from 4.2.
 
 ### 5.2 Checks, in order
-0. **Availability (once per job, before any reveal):** the `deliveryCid` blob is fetchable from IPFS and hashes to `ciphertextHash`. If it isn't by the deadline margin, reject (the buyer could never read it).
+0. **Availability (once per job, before any reveal):** the `deliveryCid` blob is fetchable from IPFS and hashes to `ciphertextHash`. If it isn't by the deadline margin (about 60 s before the window ends on Sepolia, 180 s on Tachi), reject (the buyer could never read it).
 1. **Integrity (per reveal):** `specHash` and `ciphertextHash` both match. A reveal that fails is **discarded** and the job stays open, so a junk reveal can't get an honest seller refunded. Only the seller knows the ephemeral key, so at most one reveal can be valid.
 2. **Format:** the deliverable conforms to the schema in `agent-context` (JSON Schema validation, not the LLM).
 3. **Relevance (LLM):** the content answers the committed request. The LLM returns `pass`, `fail` or `unsure` with a short reason. `fail` and `unsure` both reject, and `unsure` goes to the buyer. This checks relevance, not quality.
 
-An LLM or IPFS outage produces **no verdict**: the evaluator never passes or rejects by default, and the job falls through to the deadlines in 3.3. See spec 1.3 for the full pipeline.
+An LLM outage produces **no verdict**: the evaluator retries and never passes or rejects by default; the job falls through to the deadlines in 3.3. A blob that is still unfetchable at the deadline margin is rejected (step 0). See spec 1.3 for the full pipeline.
 
 ### 5.3 Outputs
 - Calls `complete` or `reject` with `reasonHash`.
@@ -341,7 +341,7 @@ Any other target is rejected on-chain.
 | `withdraw()` | Seller | After `WITHDRAW_DELAY` and with no open, unexpired challenge |
 | `submitLink(seller, buyer, evidenceCid, fakeAmount)` | Anyone | Pays `CHALLENGE_BOND`; records a challenge with an evidence path, open until `CHALLENGE_TTL` |
 | `disputeSlash(challengeId, evidenceCid)` | Seller | While the challenge is open and not expired |
-| `executeSlash(challengeId, amount)` | Governance account only | `amount` capped at `min(slashMultiple × fakeAmount, stake)`; pays the challenger's share plus the bond back, **burns the rest** |
+| `executeSlash(challengeId, amount)` | Governance account only | Challenge open and not expired; `amount` capped at `min(slashMultiple × fakeAmount, stake)`; pays the challenger's share plus the bond back, **burns the rest** |
 | `closeExpired(challengeId)` | Anyone | After expiry; bond goes to the seller |
 | `setGovernance(address)` | Governance account only | Rotation path (9.1) |
 
@@ -465,7 +465,7 @@ Questions 1 and 2 remain open. Sources for the answers above: `docs/research-not
 | 13 | Spec hash checked in disputes | 4.2 |
 | 14 | `SeedList`, `Feedback`, `Governed` base and shared chain module added to the architecture; escrow `getJob` view added | 2, 3.3 |
 | 15 | Delivery AAD binds chainId, escrow and jobId; byte format fixed | 4.1 |
-| 16 | Availability check; junk reveals discarded; `unsure` rejects; outage gives no verdict | 5.2 |
+| 16 | Availability check; junk reveals discarded; `unsure` rejects; LLM outage gives no verdict | 5.2 |
 | 17 | `reasonHash` is the sha256 of canonical `reason.json`, CIDv1 raw | 5.3 |
 | 18 | Official BasicAccount, 1-day minimum time-lock; freeze by swapping the broadcaster; residual OWNER/RECOVERY paths | 9.1 |
 | 19 | Roles table replaced: EVALUATOR, ADMIN, EXECUTOR requests and approvals | 9.2 |
