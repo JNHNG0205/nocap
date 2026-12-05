@@ -1,6 +1,7 @@
 import { decodeEventLog, decodeFunctionResult, encodeEventTopics, encodeFunctionData, pad, toHex, type Hex } from 'viem'
 import { escrowAbi, evaluatorRegistryAbi, type ChainClient, type Log, type Signer } from '@nocap/shared'
 import type { Store } from './store.js'
+import { JobLogNotFoundError, JobUnreadableError } from './errors.js'
 import type { JobView } from './types.js'
 
 /** Max blocks per getLogs request (Tachi's /tachi_evmLogs limit; also safe for public Sepolia RPCs). */
@@ -30,7 +31,7 @@ export async function readJobState(chain: ChainClient, escrow: Hex, jobId: bigin
 
 /**
  * Latest `eventName` log for jobId at or below `fromBlock`, scanning backwards in ranges of at most LOG_CHUNK
- * blocks with topics [topic0, jobId], down to `floor` (the configured start block). Throws if none is found.
+ * blocks with topics [topic0, jobId], down to `floor` (the configured start block). Throws JobLogNotFoundError if none is found.
  */
 export async function findJobLog(
   chain: ChainClient,
@@ -46,7 +47,7 @@ export async function findJobLog(
     const logs = await chain.getLogs({ address: escrow, topics, fromBlock: from, toBlock: to })
     if (logs.length) return logs[logs.length - 1]
   }
-  throw new Error(`${eventName} for job ${jobId} not found in blocks ${floor}..${fromBlock}`)
+  throw new JobLogNotFoundError(`${eventName} for job ${jobId} not found in blocks ${floor}..${fromBlock}`)
 }
 
 /**
@@ -59,7 +60,7 @@ export async function readJob(chain: ChainClient, escrow: Hex, jobId: bigint, at
   const subLog = await findJobLog(chain, escrow, 'JobSubmitted', jobId, atBlock, floor)
   const sub = decodeEventLog({ abi: escrowAbi, eventName: 'JobSubmitted', topics: subLog.topics as [Hex, ...Hex[]], data: subLog.data })
   if (sub.args.ciphertextHash !== s.ciphertextHash)
-    throw new Error(`job ${jobId}: JobSubmitted ciphertextHash ${sub.args.ciphertextHash} != stored ${s.ciphertextHash}`)
+    throw new JobUnreadableError(`job ${jobId}: JobSubmitted ciphertextHash ${sub.args.ciphertextHash} != stored ${s.ciphertextHash}`)
   const fundLog = await findJobLog(chain, escrow, 'JobFunded', jobId, subLog.blockNumber, floor)
   const fund = decodeEventLog({ abi: escrowAbi, eventName: 'JobFunded', topics: fundLog.topics as [Hex, ...Hex[]], data: fundLog.data })
   return {
@@ -105,8 +106,9 @@ export async function checkKeysApproved(
 /**
  * Scans EvaluationRequested from the stored cursor (or `startBlock` on first run) to the latest block, in
  * ranges of at most LOG_CHUNK blocks. Each new job is read with readJob and upserted; the cursor is saved
- * after every range, so a restart resumes where it stopped. A job that can't be read (e.g. its JobFunded or
- * JobSubmitted log isn't found) is logged with its jobId and skipped, so one bad job can't stall the cursor.
+ * after every range, so a restart resumes where it stopped. A definitively unreadable job (JobUnreadableError:
+ * a log not found down to the floor, or a ciphertextHash mismatch) is logged with its jobId and skipped, so one bad
+ * job can't stall the cursor. Any other error (RPC, network) propagates: the cursor stays and the range is retried.
  * Returns the number of jobs upserted.
  */
 export async function pollChain(
@@ -136,7 +138,8 @@ export async function pollChain(
       try {
         job = await readJob(chain, escrow, jobId, blockNumber, startBlock)
       } catch (e) {
-        log(`${chain.name}: job ${jobId} skipped, cannot read it (${e instanceof Error ? e.message : String(e)})`)
+        if (!(e instanceof JobUnreadableError)) throw e
+        log(`${chain.name}: job ${jobId} skipped, cannot read it (${e.message})`)
         continue
       }
       store.upsertJob(job)

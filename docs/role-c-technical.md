@@ -284,14 +284,14 @@ contract Feedback is Governed {
 |---|---|
 | `src/selectors.ts` | `TARGET_FUNCTIONS` (§7.2 signatures), `selectorOf(sig): Hex` |
 | `src/permissions.ts` | `buildPermissionPlan(t: GovernedTargets, w: RoleWallets): PermissionPlan` (pure) |
-| `src/account.ts` | `mintAccount`, `applyPermissionPlan`, `requestFreeze`, `approveFreeze`, `readiness` |
+| `src/account.ts` | `mintAccount`, `assertTargetsDeployed`, `registryHandover`, `applyPermissionPlan` (refuses a partial plan unless `{ allowPartial: true }`, test-only), `requestFreeze`, `approveFreeze`, `readiness` |
 | `src/actions.ts` | `requestCall(role, target, data): Promise<bigint /*txId*/>`, `approve(txId)`, `cancel(txId)`, `pending()` |
-| `src/cli.ts` | `tsx src/cli.ts <mint|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status>` |
+| `src/cli.ts` | `tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status>`. `configure` runs once and needs all four targets (`sellerStake= evaluatorRegistry= seedList= feedback=`); it checks each is given and has code before any tx. `registry-handover evaluatorRegistry=0x…` prints the `handOverGovernance(account)` call role A's deployer must send and verifies `governance()`/`handedOver()` |
 | `deployments/sepolia.json` | account address, targets, role wallets (addresses only), txIds, explorer links. Committed |
 | `test/permissions.test.ts`, `test/fork.test.ts` | §11 |
 
 ```ts
-type GovernedTargets = { sellerStake: Hex; evaluatorRegistry?: Hex; seedList?: Hex; feedback?: Hex }   // optional until A deploys
+type GovernedTargets = { sellerStake: Hex; evaluatorRegistry?: Hex; seedList?: Hex; feedback?: Hex }   // optional only in the pure plan; configure requires all four (one-shot)
 type RoleWallets     = { evaluator: Hex; admin: Hex; executor: Hex }
 type RoleName        = 'NOCAP_EVALUATOR' | 'NOCAP_ADMIN' | 'NOCAP_EXECUTOR'
 type FunctionReg     = { signature: string; selector: Hex; operationName: string; actions: TxAction[] }

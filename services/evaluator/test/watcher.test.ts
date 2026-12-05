@@ -3,11 +3,13 @@ import { encodeEventTopics, pad, toHex, type Hex } from 'viem'
 import { JobState, escrowAbi } from '@nocap/shared'
 import { checkKeysApproved, findJobLog, pollChain, readJob, readJobState } from '../src/watcher.js'
 import { openStore } from '../src/store.js'
+import { JobLogNotFoundError } from '../src/errors.js'
 import { makeJob } from './fixture.js'
 import { FakeChain } from './helpers/fake-chain.js'
 
 const ESCROW = makeJob().job.escrow
 const SUBMITTED = encodeEventTopics({ abi: escrowAbi, eventName: 'JobSubmitted' })[0] as Hex
+const FUNDED = encodeEventTopics({ abi: escrowAbi, eventName: 'JobFunded' })[0] as Hex
 
 function setup() {
   const chain = new FakeChain({ chainId: 11155111n, escrow: ESCROW })
@@ -43,6 +45,7 @@ describe('watcher reads role A Escrow (jobs() + logs)', () => {
     const { chain, job } = setup()
     await expect(findJobLog(chain, ESCROW, 'JobFunded', job.jobId, 4_600n, 101n)).rejects.toThrow(/JobFunded.*not found/)
     expect(chain.logQueries.map((q) => [q.fromBlock, q.toBlock])).toEqual([[2_601n, 4_600n], [601n, 2_600n], [101n, 600n]])
+    await expect(findJobLog(chain, ESCROW, 'JobFunded', job.jobId, 4_600n, 101n)).rejects.toBeInstanceOf(JobLogNotFoundError)
   })
 
   test('readJob: state from jobs(), buyerEncKey from JobFunded, deliveryCid from JobSubmitted', async () => {
@@ -60,24 +63,53 @@ describe('watcher reads role A Escrow (jobs() + logs)', () => {
   })
 })
 
-describe('pollChain: one unreadable job does not block the chain', () => {
-  test('a bad job is logged and skipped; a good job in the same range is stored; the cursor advances', async () => {
+describe('pollChain: a definitively unreadable job is skipped; a transient error is retried', () => {
+  const key = (chain: FakeChain, id: bigint) => ({ chainId: chain.chainId, escrow: ESCROW.toLowerCase() as Hex, jobId: id })
+  const twoJobs = () => {
     const chain = new FakeChain({ chainId: 11155111n, escrow: ESCROW })
     const { job } = makeJob()
-    const bad = { ...job, jobId: 1n }
-    const good = { ...job, jobId: 2n }
+    return { chain, bad: { ...job, jobId: 1n }, good: { ...job, jobId: 2n }, store: openStore(':memory:'), logs: [] as string[] }
+  }
+
+  test('ciphertextHash mismatch → job skipped and logged, good job stored, cursor advances', async () => {
+    const { chain, bad, good, store, logs } = twoJobs()
     chain.fund(bad)
-    chain.submit(bad, 1n, ('0x' + 'ee'.repeat(32)) as Hex) // log ciphertextHash != stored → readJob throws
+    chain.submit(bad, 1n, ('0x' + 'ee'.repeat(32)) as Hex) // log ciphertextHash != stored
     chain.requestEvaluation(bad)
     chain.requestEvaluation(good)
-    const store = openStore(':memory:')
-    const logs: string[] = []
     expect(await pollChain(chain, store, ESCROW, 0n, (m) => logs.push(m))).toBe(1)
-    const key = (id: bigint) => ({ chainId: chain.chainId, escrow: ESCROW.toLowerCase() as Hex, jobId: id })
-    expect(store.getJob(key(2n))).not.toBeNull()
-    expect(store.getJob(key(1n))).toBeNull()
+    expect(store.getJob(key(chain, 2n))).not.toBeNull()
+    expect(store.getJob(key(chain, 1n))).toBeNull()
     expect(logs).toHaveLength(1)
     expect(logs[0]).toMatch(/job 1 .*skipped.*ciphertextHash/)
+    expect(store.getCursor(chain.chainId)).toBe(chain.block)
+  })
+
+  test('JobFunded not found down to the floor → job skipped, good job stored, cursor advances', async () => {
+    const { chain, bad, good, store, logs } = twoJobs()
+    chain.requestEvaluation(bad)
+    chain.logs = chain.logs.filter((l) => !(l.topics[0] === FUNDED && l.topics[1] === pad(toHex(1n)))) // its JobFunded is gone
+    chain.requestEvaluation(good)
+    expect(await pollChain(chain, store, ESCROW, 0n, (m) => logs.push(m))).toBe(1)
+    expect(store.getJob(key(chain, 2n))).not.toBeNull()
+    expect(store.getJob(key(chain, 1n))).toBeNull()
+    expect(logs[0]).toMatch(/job 1 .*skipped.*JobFunded.*not found/)
+    expect(store.getCursor(chain.chainId)).toBe(chain.block)
+  })
+
+  test('transient RPC error in readJob → throws, cursor unchanged; next tick stores the job', async () => {
+    const { chain, good, store, logs } = twoJobs()
+    chain.requestEvaluation(good)
+    const call = chain.call.bind(chain)
+    chain.call = async () => { throw new Error('fetch failed: ECONNRESET') }
+    await expect(pollChain(chain, store, ESCROW, 0n, (m) => logs.push(m))).rejects.toThrow(/ECONNRESET/)
+    expect(store.getCursor(chain.chainId)).toBeNull()
+    expect(store.getJob(key(chain, 2n))).toBeNull()
+    expect(logs).toEqual([])
+
+    chain.call = call
+    expect(await pollChain(chain, store, ESCROW, 0n, (m) => logs.push(m))).toBe(1)
+    expect(store.getJob(key(chain, 2n))).not.toBeNull()
     expect(store.getCursor(chain.chainId)).toBe(chain.block)
   })
 })
