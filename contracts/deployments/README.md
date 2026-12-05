@@ -1,0 +1,93 @@
+# Deployments
+
+Each deploy writes `<chainId>.json` here: `script/Deploy.s.sol` for Sepolia, `tachi/deploy.ts` for Tachi Signet. Demo runs write `<chainId>-demo.json`.
+
+The Tachi contracts were deployed before `handOverGovernance` existed. Tachi's governance is `0x0` either way, so its evaluator list stays fixed.
+Services and the dashboard read addresses from these files, never hard-coded.
+
+## ERC-8004 registries
+
+| Chain | IdentityRegistry | ReputationRegistry | Source |
+|---|---|---|---|
+| Sepolia (11155111) | `0x8004A818BFB912233c491871b3d84c89A494BD9e` | `0x8004B663056A597Dffe9eCcC1965A193B7388713` | Official deployment, [erc-8004/erc-8004-contracts](https://github.com/erc-8004/erc-8004-contracts). Not ours, don't redeploy |
+| Tachi Signet (1413695561) | `IdentityRegistryLite` | `ReputationRegistryLite` | Ours (`src/tachi/`): the official ones exceed Tachi's 1M gas deploy cap. Same selectors and events. Deployed by `tachi/deploy.ts` into `1413695561.json` |
+
+## Sepolia (chain id 11155111), deployed 2026-12-05
+
+Deployer and **interim governance** `0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611`. It hands governance to C's Bloxchain governed account with one call to `EvaluatorRegistry.handOverGovernance`, which can only happen once. Evaluators: `0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc` and `0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A`, the Ethereum addresses of mnemonic keys 1 and 2. Key 2's Tachi address is different. All three contracts are source-verified on Sourcify (exact match). Start block 12275646.
+
+| Contract | Address | Deploy tx |
+|---|---|---|
+| MockUSDC | [`0x408Aabc54d67f6909fa6043eD8Ef503a09b8aeeC`](https://sepolia.etherscan.io/address/0x408Aabc54d67f6909fa6043eD8Ef503a09b8aeeC) | [`0x75e4f008…`](https://sepolia.etherscan.io/tx/0x75e4f00858589cfa9a6ac7e11d42f31fab783cfdbbf68e004cae3889aefea435) |
+| EvaluatorRegistry | [`0xB5B576E274951eC482254b32f3Fe7AF70614a222`](https://sepolia.etherscan.io/address/0xB5B576E274951eC482254b32f3Fe7AF70614a222) | [`0x3021f61c…`](https://sepolia.etherscan.io/tx/0x3021f61c9afcb8ea8903a0ab4f943666aad591e0ecb5f82b12fc6d346e635721) |
+| Escrow | [`0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC`](https://sepolia.etherscan.io/address/0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC) | [`0x3f3abac1…`](https://sepolia.etherscan.io/tx/0x3f3abac1be6fe0c70249efb5188c73b7735e0b82adbc5a970cffa0c8d749ade1) |
+| ERC-8004 Identity (official) | [`0x8004A818BFB912233c491871b3d84c89A494BD9e`](https://sepolia.etherscan.io/address/0x8004A818BFB912233c491871b3d84c89A494BD9e) | not ours |
+| ERC-8004 Reputation (official) | [`0x8004B663056A597Dffe9eCcC1965A193B7388713`](https://sepolia.etherscan.io/address/0x8004B663056A597Dffe9eCcC1965A193B7388713) | not ours |
+
+## Sepolia end-to-end demo (PRD 10), run 2026-12-05T11:30Z
+
+All actors are team-run test agents (addresses in `deployments/11155111-demo.json`). WeatherBot is agent #11739 on the official ERC-8004 Identity Registry, discovered by its on-chain `capabilities` metadata. The evaluator ran the deterministic checks only (integrity + format).
+
+| # | Step | Actor | Tx |
+|---|---|---|---|
+| 1 | fund evaluator1 with 0.005 ETH for gas | deployer | [`0x5d346bd5…`](https://sepolia.etherscan.io/tx/0x5d346bd5e00f2333f4fed912e93f6ffb2bb56b5f12a5a102e7a783a69e05695a) |
+| 2 | fund evaluator2 with 0.005 ETH for gas | deployer | [`0x30dbe534…`](https://sepolia.etherscan.io/tx/0x30dbe53433cefc0f070cebcb800733b9b0ac17a49fc6234eb0ee675dcf3a174a) |
+| 3 | fund buyer with 0.005 ETH for gas | deployer | [`0x1b2232a6…`](https://sepolia.etherscan.io/tx/0x1b2232a6e483e93d654ae6051aec13a43a66f66faebc073f146e3466b80a59ce) |
+| 4 | fund WeatherBot with 0.005 ETH for gas | deployer | [`0x627ec041…`](https://sepolia.etherscan.io/tx/0x627ec041698a0a88d72df3da069ec0dd231cd66158975e0c2935a8136aee2a60) |
+| 5 | fund NewsBot with 0.005 ETH for gas | deployer | [`0xa7b63c7f…`](https://sepolia.etherscan.io/tx/0xa7b63c7f694ba2ded3b86ef8eaa678e4cc1443ea5347d214e12e4d7c38175feb) |
+| 6 | mint 100 mUSDC to buyer | deployer | [`0x621c2bc1…`](https://sepolia.etherscan.io/tx/0x621c2bc1499dea5a7b444fa1a7cf381daa2611fa49dae3469760a123341db756) |
+| 7 | register WeatherBot (capabilities: weather,forecast) | WeatherBot | [`0xe35c464c…`](https://sepolia.etherscan.io/tx/0xe35c464c856abe07000f1279e0fb76f351afe3d81273824f6eeb3cd6b5077ce1) |
+| 8 | register NewsBot (capabilities: news,headlines) | NewsBot | [`0x952cad84…`](https://sepolia.etherscan.io/tx/0x952cad8472c54b24343b3c9f57e1b43a0718f6e6be65c32a4f86c8d7e312f051) |
+| 9 | buyer approves escrow for 2 mUSDC | buyer | [`0x8e520a95…`](https://sepolia.etherscan.io/tx/0x8e520a95061894f36b61670ed973bea718d58def3050438365feed55588f4c17) |
+| 10 | hire WeatherBot: "Forecast for Singapore on 2026-12-06" ($1) | buyer | [`0x14445c4c…`](https://sepolia.etherscan.io/tx/0x14445c4cd35aae7ac77ad85f83cb1b5e028981667c5dd1f6b56344e5798abc7f) |
+| 11 | hire WeatherBot: "Forecast for London on 2026-12-06" ($1) | buyer | [`0x12651049…`](https://sepolia.etherscan.io/tx/0x12651049eb36b2c2158c1f8bafaff0a014b7a6807f9398b2955c01e3e003dc2d) |
+| 12 | WeatherBot delivers job #1 (encrypted, bafkreigoms2…) | WeatherBot | [`0x36fa95e8…`](https://sepolia.etherscan.io/tx/0x36fa95e8b04e245b3d826870c1005308cacbe4d6649335eba329dac04ca8c25f) |
+| 13 | WeatherBot delivers job #2 (encrypted, bafkreih5hjq…) | WeatherBot | [`0xaf390453…`](https://sepolia.etherscan.io/tx/0xaf390453e32fd00cd073deb6e0ffef30808a371ac4a662e87a8a243929f7778a) |
+| 14 | WeatherBot requests evaluation of job #1 | WeatherBot | [`0x9a15b459…`](https://sepolia.etherscan.io/tx/0x9a15b459901eb876c84c9ba5f72bcf4a393a122aa606a46b7a9c40f95f6a554e) |
+| 15 | WeatherBot requests evaluation of job #2 | WeatherBot | [`0x8678541c…`](https://sepolia.etherscan.io/tx/0x8678541c7f3a703b9fb8793311bd0d7c16711dd7be217762156912184e4978d7) |
+| 16 | evaluator1 APPROVES job #1 (seller paid) | evaluator1 | [`0xd1b329a6…`](https://sepolia.etherscan.io/tx/0xd1b329a623c51a668411f26b220dea3468235c964307d154422b6037d9b13233) |
+| 17 | evaluator2 REJECTS job #2 (buyer refunded) | evaluator2 | [`0x5063c6d7…`](https://sepolia.etherscan.io/tx/0x5063c6d700a3eff56db3d96f42e1f0095a6eb8fb52e92fe752b30ee9eb5cb514) |
+| 18 | buyer records feedback: job #1 completed | buyer | [`0x877db00b…`](https://sepolia.etherscan.io/tx/0x877db00b4bd7bcd5e43b8ed67dec8168c7c3081760b0b8449ff841d30df15974) |
+| 19 | buyer records feedback: job #2 rejected | buyer | [`0xa552ea32…`](https://sepolia.etherscan.io/tx/0xa552ea321ebb6fc61995b886cf3c34837bc6a146bc97beae430578f598d37502) |
+
+Result read back from chain: job #1 **Completed** (seller paid), job #2 **Rejected** (buyer refunded), 2 feedback entries on the official Reputation Registry, escrow balance 0.
+
+
+## Tachi Signet (EVM chain id 1413695561), deployed 2026-12-05
+
+Deployer `0x4B5923C3DF504015552BD3933709ab79212d575E` (key 0 of `TACHI_MNEMONIC`). Evaluator list fixed at deployment (governance `0x0`): keys 1 and 2 of the same mnemonic. Start height 2085275. Explorer: https://signet.tachibtcscan.com
+
+| Contract | Address | Deploy tx |
+|---|---|---|
+| MockUSDC | [`0xCd58FCd3430FddAF8411d391136bC8c919F7e4fD`](https://signet.tachibtcscan.com/address/0xCd58FCd3430FddAF8411d391136bC8c919F7e4fD) | [`aaa8a3bb…`](https://signet.tachibtcscan.com/tx/aaa8a3bb1c2b30ff784a1e8cfd74da7371564008376f116e897f63e9ec886172) |
+| EvaluatorRegistry | [`0x4c1B97C4b8e972Abc0F4ad80B9B789cD6C358a63`](https://signet.tachibtcscan.com/address/0x4c1B97C4b8e972Abc0F4ad80B9B789cD6C358a63) | [`f22832f5…`](https://signet.tachibtcscan.com/tx/f22832f56ac49879436e9f3f6c05f8908c529a16f2d42c40a21032b139f4cbf2) |
+| Escrow | [`0xE744d01668D1C7FcC6fe01B68a3c5e99cFc4c619`](https://signet.tachibtcscan.com/address/0xE744d01668D1C7FcC6fe01B68a3c5e99cFc4c619) | [`33f6449a…`](https://signet.tachibtcscan.com/tx/33f6449ac8da8446a6b551503608459d00032986799f17b60da2e0d1f26469e5) |
+| IdentityRegistryLite | [`0xc2959eB1B77932bED7238bb7ffD7a56Ae97d97af`](https://signet.tachibtcscan.com/address/0xc2959eB1B77932bED7238bb7ffD7a56Ae97d97af) | [`81b6448b…`](https://signet.tachibtcscan.com/tx/81b6448b5b2044e4d6d96861f889037e940052f8976d79e74ba90d7f4dcbe09a) |
+| ReputationRegistryLite | [`0xBdf9461A32E947A7D06245274184d3E843620493`](https://signet.tachibtcscan.com/address/0xBdf9461A32E947A7D06245274184d3E843620493) | [`6943debd…`](https://signet.tachibtcscan.com/tx/6943debdb0221d223985a49fbc05a0fed3eb76c635440893cb0e80585793b28f) |
+
+Evaluators: `0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc`, `0x3044bA03aa5FD6D4D4b3ca25D04BaEaB9b9f339F`.
+
+## Tachi Signet end-to-end demo (PRD 9.2), run 2026-12-05T07:26Z
+
+All actors are team-run test agents (`deployments/1413695561-demo.json` has their addresses). Agent #0 (WeatherBot) was discovered by its on-chain `capabilities` metadata. The evaluator ran the deterministic checks only (integrity + format).
+
+| # | Step | Actor | Tx |
+|---|---|---|---|
+| 0a | register WeatherBot, agent #0 (capabilities: weather,forecast), earlier run | WeatherBot | [`7fe3f0f592…`](https://signet.tachibtcscan.com/tx/7fe3f0f5926160ba8a75a9e305cca3bc1cae381ce6266a8db6b0083a2a5f3e47) |
+| 0b | register NewsBot, agent #1 (capabilities: news,headlines), earlier run | NewsBot | [`e535bf209e…`](https://signet.tachibtcscan.com/tx/e535bf209e47e98421a88b19c8be9b480f2c8d5256a3f9634122062890cf285d) |
+| 1 | fund 1 actors' gas, mint 100 mUSDC to buyer | deployer | [`0f6fdc76e7…`](https://signet.tachibtcscan.com/tx/0f6fdc76e7349b217b418bfc5053587bfc01c37c9807003eb78bee6a29f0cb56) |
+| 2 | buyer approves escrow for 2 mUSDC | buyer | [`82e10d92f4…`](https://signet.tachibtcscan.com/tx/82e10d92f45ed35d0f25f1eb8b9a4aa407ff9b082613c905136e05e609108eb9) |
+| 3 | hire WeatherBot: "Forecast for Singapore on 2026-12-06" ($1) | buyer | [`daf8af7904…`](https://signet.tachibtcscan.com/tx/daf8af7904197b3b3c613f9a3975c198b31075197917fb1640bb8d6331794a63) |
+| 4 | hire WeatherBot: "Forecast for London on 2026-12-06" ($1) | buyer | [`0aaf4a874e…`](https://signet.tachibtcscan.com/tx/0aaf4a874e55f4c9e84378f2641b731b79760687a38a17b31952e66600d7e7b9) |
+| 5 | WeatherBot delivers job #3 (encrypted, bafkreibyjsg…) | WeatherBot | [`d745dbe7cb…`](https://signet.tachibtcscan.com/tx/d745dbe7cbc7d05149451da644602ce003130b72ef5f06bfd834aa2655cc688c) |
+| 6 | WeatherBot delivers job #4 (encrypted, bafkreigyvur…) | WeatherBot | [`56ae2ab9cb…`](https://signet.tachibtcscan.com/tx/56ae2ab9cbec142ae365160d665535509f3902ef368756d370c04479b11cf4b7) |
+| 7 | WeatherBot requests evaluation of job #3 | WeatherBot | [`a531d048be…`](https://signet.tachibtcscan.com/tx/a531d048bedada5e17f6a296066004671b3d80cc140fe7f12d08b5579a75a8b4) |
+| 8 | WeatherBot requests evaluation of job #4 | WeatherBot | [`8e7cd2fe07…`](https://signet.tachibtcscan.com/tx/8e7cd2fe07e1be0e247c7617fdd8a392fa75b9079f418faa90ec53bca0b5c447) |
+| 9 | evaluator1 APPROVES job #3 (seller paid) | evaluator1 | [`cf0b553211…`](https://signet.tachibtcscan.com/tx/cf0b553211244910a510e0ce89bff34623ad6e3dd4c7ac75602b0cc1fc0035ef) |
+| 10 | evaluator2 REJECTS job #4 (buyer refunded) | evaluator2 | [`85359d9c7c…`](https://signet.tachibtcscan.com/tx/85359d9c7cfdf1709a4fd443e604ff605d0aa7aad1f469b73cb7c4f8709ae096) |
+| 11 | buyer records feedback: job #3 completed | buyer | [`979d580785…`](https://signet.tachibtcscan.com/tx/979d580785525e2bc39cad67b937fbc321a11a25afc4cc7015583f5f9329b6a2) |
+| 12 | buyer records feedback: job #4 rejected | buyer | [`8ade6ca64a…`](https://signet.tachibtcscan.com/tx/8ade6ca64a6846776b30e948110c22199366e0810bc77342f3b6742e005e3a72) |
+
+Result read back from chain: job #3 **Completed** (seller paid), job #4 **Rejected** (buyer refunded), 2 feedback entries.
+
+**Evaluator takeover (TRD 3.3).** Job #2, from an earlier run, was assigned to evaluator2, which stayed silent. After its `evalDeadline`, evaluator1 took over and rejected the job, refunding the buyer: [`577f4dc3ae…`](https://signet.tachibtcscan.com/tx/577f4dc3ae7eb1a1e512e0af43590e223e5d4e868d8e37dbffe370bfd89cfbef). Before the deadline the same call reverted with `NotEvaluator()` in simulation. Escrow balance afterwards: 0.

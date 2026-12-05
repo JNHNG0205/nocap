@@ -23,6 +23,18 @@ apps/dashboard/       Next.js, publicly deployed (TRD 11)
 config/               Hub list, seed list, audit config. Published with every statement
 ```
 
+## Team ownership
+
+| Member | Owns | Day-1 check |
+|---|---|---|
+| A: Contracts | Escrow, MockUSDC, ERC-8004 deployment, events the auditor can read | Confirm the chain, deploy a test escrow |
+| B: Auditor | Indexer, funding graph, hub list, labels, net inflow, statement JSON, feedback weights | Pull funding history for Sepolia accounts |
+| C: Evaluator + Particle | Evaluator service, SellerStake with Bloxchain roles and time-lock, slash + bounty | Deploy a Bloxchain role with a time-lock |
+| D: Agents + integration | Agent tools, encrypted delivery, WeatherBot and buyers, the 8 scenarios, E2E runs | Script registering two agents |
+| E: ENS, frontend, pitch | ENS subnames and records, discovery, dashboard, video, README | Write and read one agent's text records |
+
+Stay inside your area. Changes to another member's interface (event signatures, ABIs, statement JSON) need their agreement first. Event shapes in TRD 3.4 are the contract between A and B/D/E.
+
 Stack: Solidity + Foundry, TypeScript + viem, Next.js, SQLite, pnpm workspaces, `@bloxchain/contracts` and `@bloxchain/sdk` (latest public).
 
 Deployments: Sepolia is primary (everything). Tachi Signet gets the same contract source minus governance and ENS (TRD 2.1).
@@ -42,9 +54,26 @@ Deployments: Sepolia is primary (everything). Tachi Signet gets the same contrac
 
 Don't guess these APIs. Check current docs first and record what you find:
 1. ENSv2 + Enhanced Access Control on Sepolia (else the TRD 7.3 fallback resolver).
-2. Which ERC-8004 implementation, and whether it allows third-party feedback (else the TRD 8 fallback).
-3. Tachi Signet toolchain: Foundry deploy, test ERC-20.
+2. ~~Which ERC-8004 implementation~~ **Resolved:** official [erc-8004/erc-8004-contracts](https://github.com/erc-8004/erc-8004-contracts) (commit `b9e466c`). Already deployed on Sepolia (addresses in `contracts/deployments/README.md`); we never deploy it ourselves. Tachi uses our lite registries instead (see below). `giveFeedback` is open to any address **except the agent's owner/operators**, so third-party feedback works (TRD 8 preferred path). Feedback is stored per client address (`msg.sender`).
+3. ~~Tachi Signet toolchain~~ **Answered, with blockers** ([docs](https://docs.tachibtc.com/evm/), checked 2026-12-05):
+   - **No Ethereum JSON-RPC.** `POST https://rpc-signet.tachibtc.com/` is a Bitcoin RPC proxy (`eth_*` → 403). EVM access is via `tachi_*` REST routes through `@tachibtc/tachi-sdk-ts`: `evmCall` (≈eth_call, ~60/min per IP), `getEvmLogs` (≈eth_getLogs, ≤2,000 blocks per query), `sendEvmTx`, `getEvmReceipt`. **Foundry and viem can't deploy or read there directly.** Build with Foundry, deploy and call with the SDK.
+   - **1,000,000 gas cap per transaction, deploys included.** Solved: Escrow slimmed to 924k; the official ERC-8004 registries (3.2M and 2.35M) are replaced on Tachi by `src/tachi/IdentityRegistryLite` and `ReputationRegistryLite` (600k and 646k). These have the same function selectors and events as the official ones (tested in `RegistryLite.t.sol`), but they aren't ERC-721 and have no revoke, response or summary. All escrow job calls fit (largest: `fund`, ~297k).
+   - **Check gas with Tachi's own simulator, not Foundry.** Tachi metering matches anvil exactly. In-test `gasleft()` measurement over-reports deploys by ~90–117k, so we don't use it. `pnpm --filter @nocap/tachi-deploy deploy:tachi --dry-run` simulates every deploy on Tachi with no key. **Run it after any change to a contract deployed on Tachi**; Escrow has only ~75k of headroom.
+   - Cancun EVM (not Prague). Chain id `0x54434849`. Gas is paid in sats from VTXOs (deposit signet BTC to a vault; no faucet). Contracts can't send or receive native value. Explorer: https://signet.tachibtcscan.com
 4. Exact Bloxchain SDK calls for roles, allowed targets and time-locked requests.
+
+## Contract decisions (fill gaps in the TRD)
+
+- **Evaluator assignment:** round-robin over `EvaluatorRegistry`, skipping any evaluator who is the job's buyer or seller. `fund` reverts if none is eligible.
+- **Windows:** `confirmWindow`, `evalWindow` and `takeoverWindow` are immutable constructor args (demo default 600s each). `finalDeadline = evalDeadline + takeoverWindow`. Changing them means redeploying the escrow.
+- **Deadline boundaries:** an action is allowed while `now <= deadline`; a refund opens at `now > deadline`. No overlap.
+- **An evaluator removed from the registry loses its power immediately**, including on jobs already assigned to it.
+- **Escrow storage is slim for Tachi.** `buyerEncKey` and `deliveryCid` are **only in events** (`JobFunded` carries `buyerEncKey`, which TRD 3.4 doesn't list; `JobSubmitted` carries the CID). Read job state with the auto-getter `jobs(id)`, which returns a tuple. There is no `getJob`. Job ids start at 1; `jobCount` is the latest.
+- **Tachi `EvaluatorRegistry` governance is `0x0`**, so the evaluator list is fixed at deployment (TRD 2.1).
+- **Sepolia governance is interim.** The deployer `0xC3944f…2611` governs until C calls `EvaluatorRegistry.handOverGovernance(<Bloxchain account>)`: one call, from the current governance, never again. Until then the deployer EOA alone can add or remove evaluators; that's a known gap in TRD 9.5 ("no single key").
+- **One key is not one address across chains.** Tachi derives EVM addresses from the x-only public key; Ethereum from the full key. They differ for about half of keys (of our mnemonic keys, 2, 3 and 5 differ). Always compute the address per chain: `evmAddressFromPubKey` on Tachi, `privateKeyToAccount` on Ethereum.
+- **Not built yet:** the shorter `confirmDeadline` for audited sellers (TRD 3.5). The spec doesn't say who marks a seller as audited.
+- **Build:** solc 0.8.24, `via_ir`, `evm_version = shanghai`, OpenZeppelin pinned to **v5.4.0**. This matches the official ERC-8004 build exactly (ERC-8004 needs via-IR). Tachi runs Cancun, so shanghai bytecode is fine there. OZ v5.7 uses `mcopy` and won't compile for shanghai.
 
 ## How to work here
 
@@ -64,7 +93,12 @@ For multi-step work, write a short plan of `step → verify: check` first.
 
 Foundry lives in `~/.foundry/bin`, which may not be on a non-interactive shell's PATH. Use `export PATH="$HOME/.foundry/bin:$PATH"` first.
 
-- Contracts: `cd contracts && forge build` / `forge test`. forge-std is a git submodule in `contracts/lib/`.
+- Contracts: `cd contracts && forge build` / `forge test`. Run `FOUNDRY_PROFILE=deep forge test` (full invariant fuzzing) before any deploy. Dependencies are git submodules in `contracts/lib/`, versions in `foundry.lock`.
+- Deploy to Sepolia (done 2026-12-05, addresses in `deployments/11155111.json`): `forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL --private-key $SEPOLIA_PRIVATE_KEY --broadcast`, with `GOVERNANCE` and `EVALUATORS` set. Verify the source afterwards with `forge verify-contract … --chain sepolia --verifier sourcify` (no API key).
+- Deploy to Tachi: `pnpm --filter @nocap/tachi-deploy fund:tachi` (re-run until it reports a committed VTXO: it creates `TACHI_MNEMONIC` in `contracts/.env`, prints a `tb1q…` address to fund from a public Bitcoin signet faucet, deposits into a Tachi vault, registers the VTXO). Then `forge build` and `deploy:tachi` (`--dry-run` first). Uses only Tachi's public signet endpoint, which allows every Bitcoin RPC method this needs.
+- Sepolia demo (PRD 10): `pnpm --filter @nocap/tachi-deploy demo:sepolia`, against the official ERC-8004 registries. It writes `deployments/11155111-demo.json`.
+- Tachi demo (PRD 9.2): `pnpm --filter @nocap/tachi-deploy demo:tachi`. Re-runnable: it reuses registered agents and hires two new jobs each run. Transactions go to `deployments/1413695561-demo.json`.
+- Addresses for both land in `contracts/deployments/<chainId>.json`. Tachi is `1413695561.json`.
 - TypeScript: `pnpm -r test` (no tests yet).
 - Dashboard: `pnpm --filter @nocap/dashboard dev` / `build` / `lint`. Next.js 16 (App Router, `src/`, Tailwind 4).
   This Next.js may be newer than your training data. Read `apps/dashboard/AGENTS.md` and the bundled docs in `apps/dashboard/node_modules/next/dist/docs/` before writing dashboard code.

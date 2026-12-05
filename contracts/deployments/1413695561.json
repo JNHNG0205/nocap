@@ -1,0 +1,15 @@
+{
+  "chainId": 1413695561,
+  "network": "tachi-signet",
+  "startHeight": 2085275,
+  "governance": "0x0000000000000000000000000000000000000000",
+  "evaluators": [
+    "0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc",
+    "0x3044bA03aa5FD6D4D4b3ca25D04BaEaB9b9f339F"
+  ],
+  "MockUSDC": "0xCd58FCd3430FddAF8411d391136bC8c919F7e4fD",
+  "EvaluatorRegistry": "0x4c1B97C4b8e972Abc0F4ad80B9B789cD6C358a63",
+  "Escrow": "0xE744d01668D1C7FcC6fe01B68a3c5e99cFc4c619",
+  "IdentityRegistry": "0xc2959eB1B77932bED7238bb7ffD7a56Ae97d97af",
+  "ReputationRegistry": "0xBdf9461A32E947A7D06245274184d3E843620493"
+}
