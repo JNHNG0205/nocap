@@ -147,7 +147,8 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
     stake2 = await deploy('SellerStake', [token, account, 1_000_000n, BigInt(3 * DAY), BigInt(DAY), 5, 2000])
 
     plan = buildPermissionPlan({ sellerStake: stake }, { evaluator: evaluator.address, admin: admin.address, executor: executor.address })
-    configTxs = await applyPermissionPlan(c, account, plan, { ownerKey: owner.key, broadcasterKey: broadcaster.key })
+    // sellerStake-only plan: this suite tests the slash flow, so it opts into a partial plan explicitly.
+    configTxs = await applyPermissionPlan(c, account, plan, { ownerKey: owner.key, broadcasterKey: broadcaster.key }, { allowPartial: true })
 
     const tAbi = tokenAbi()
     await write(deployer.key, token, tAbi, 'mint', [seller.address, 100_000_000n])

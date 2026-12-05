@@ -55,7 +55,7 @@ import {
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { sepolia } from 'viem/chains'
-import { missingTargets, REQUIRED_TARGETS, type GovernedTargets, type PermissionPlan } from './permissions.js'
+import { incompleteFunctions, missingTargets, REQUIRED_TARGETS, type GovernedTargets, type PermissionPlan } from './permissions.js'
 
 export const FREEZE_BROADCASTER: Address = '0x000000000000000000000000000000000000dEaD'
 const ERRORS = ALL_ERROR_ABI as unknown as readonly unknown[]
@@ -231,6 +231,7 @@ export async function roleConfigBatch(c: Clients, account: Address, actions: Rol
 /**
  * §7.3.2: guard batch (REGISTER_FUNCTION, ADD_TARGET_TO_WHITELIST), then role batch (CREATE_ROLE, ADD_WALLET,
  * ADD_FUNCTION_TO_ROLE). Apply once: grants on the built-in handler selectors are not revocable on chain.
+ * Refuses a plan missing any of the four targets unless `allowPartial` (test-only).
  * Returns both batches' tx hashes.
  */
 export async function applyPermissionPlan(
@@ -238,7 +239,11 @@ export async function applyPermissionPlan(
   account: Address,
   plan: PermissionPlan,
   s: ConfigSigners,
+  opts: { allowPartial?: boolean } = {},
 ): Promise<{ guardBatch: Hex; roleBatch: Hex }> {
+  // Handler grants can't be re-applied, so a partial plan would lock the missing targets out for good.
+  const gaps = incompleteFunctions(plan)
+  if (gaps.length && !opts.allowPartial) throw new Error(`refusing a partial plan (configure is one-shot); not whitelisted on all targets: ${gaps.join(', ')}`)
   const { owned, guard } = wrappers(c, account, s.ownerKey)
   assertRoleWalletsSeparate(plan, { owner: await owned.owner(), broadcasters: await owned.getBroadcasters(), recovery: await owned.getRecovery() })
 

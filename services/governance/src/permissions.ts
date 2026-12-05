@@ -37,6 +37,14 @@ function checkWallets(w: RoleWallets): void {
   }
 }
 
+/** Governed functions the plan does not whitelist on every target they need. Empty means the full §7.2 plan. */
+export function incompleteFunctions(plan: PermissionPlan): (keyof typeof TARGET_FUNCTIONS)[] {
+  return (Object.keys(TARGET_FUNCTIONS) as (keyof typeof TARGET_FUNCTIONS)[]).filter((k) => {
+    const selector = selectorOf(TARGET_FUNCTIONS[k].signature)
+    return plan.whitelist.filter((w) => w.selector === selector).length !== TARGET_FUNCTIONS[k].targets.length
+  })
+}
+
 /**
  * Pure: the §7.2 permission matrix for the deployed targets. Only time-delay actions (0–2)
  * appear anywhere; meta actions (3–8) would skip the time-lock.

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { toFunctionSelector, type AbiFunction, type Hex } from 'viem'
 import { feedbackAbi, seedListAbi, sellerStakeAbi } from '@nocap/shared'
-import { REQUIRED_TARGETS, TxAction, buildPermissionPlan, missingTargets, type GovernedTargets, type RoleName, type RoleWallets } from '../src/permissions.js'
+import { REQUIRED_TARGETS, TxAction, buildPermissionPlan, incompleteFunctions, missingTargets, type GovernedTargets, type RoleName, type RoleWallets } from '../src/permissions.js'
 import { HANDLER_SELECTORS, TARGET_FUNCTIONS, selectorOf } from '../src/selectors.js'
+import { applyPermissionPlan, makeClients } from '../src/account.js'
 
 const allTargets: GovernedTargets = {
   sellerStake: '0x1111111111111111111111111111111111111111',
@@ -195,5 +196,25 @@ describe('buildPermissionPlan rejects bad role wallets', () => {
   })
   it('not an address', () => {
     expect(() => buildPermissionPlan(allTargets, { ...wallets, admin: '0x1234' })).toThrow(/address/)
+  })
+})
+
+describe('applyPermissionPlan refuses a partial plan (configure is one-shot, TRD 9.2–9.3)', () => {
+  it('incompleteFunctions: empty for the full plan, names the gaps otherwise', () => {
+    expect(incompleteFunctions(buildPermissionPlan(allTargets, wallets))).toEqual([])
+    expect(incompleteFunctions(buildPermissionPlan({ ...allTargets, feedback: undefined }, wallets))).toEqual(['overrideOutcome', 'setGovernance'])
+    expect(incompleteFunctions(buildPermissionPlan({ sellerStake: allTargets.sellerStake }, wallets))).toEqual(
+      ['overrideOutcome', 'remove', 'add', 'update', 'setGovernance'],
+    )
+  })
+
+  it('throws before any RPC call unless allowPartial', async () => {
+    const dead = makeClients('http://127.0.0.1:1') // nothing listens: any RPC call would fail differently
+    const partial = buildPermissionPlan({ sellerStake: allTargets.sellerStake }, wallets)
+    const signers = { ownerKey: `0x${'11'.repeat(32)}` as Hex, broadcasterKey: `0x${'22'.repeat(32)}` as Hex }
+    await expect(applyPermissionPlan(dead, allTargets.sellerStake, partial, signers)).rejects.toThrow(
+      /partial plan.*overrideOutcome, remove, add, update, setGovernance/,
+    )
+    await expect(applyPermissionPlan(dead, allTargets.sellerStake, partial, signers, { allowPartial: true })).rejects.not.toThrow(/partial plan/)
   })
 })
