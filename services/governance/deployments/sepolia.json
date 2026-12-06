@@ -26,6 +26,12 @@
     {
       "action": "request-call:evaluator",
       "txId": "6"
+    },
+    {
+      "action": "request-call:admin",
+      "txId": "7",
+      "hash": "0xbeac108b25de01af84653c7346d5762bed761df403cebdf703938eec92db0a00",
+      "explorer": "https://sepolia.etherscan.io/tx/0xbeac108b25de01af84653c7346d5762bed761df403cebdf703938eec92db0a00"
     }
   ],
   "account": "0x726aeff7dc7BB547723a1234922E5C25E3CA7F63",

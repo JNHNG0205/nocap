@@ -117,10 +117,12 @@ async function main() {
     case 'freeze-request':
       record(d, 'freeze-request', { txId: await requestFreeze(c, needAccount(d), key('GOV_OWNER_KEY')) })
       break
-    case 'freeze-approve':
-      await approveFreeze(c, needAccount(d), key('GOV_OWNER_KEY'), BigInt(args[0]))
-      record(d, 'freeze-approve', { txId: BigInt(args[0]) })
+    case 'freeze-approve': {
+      // freeze-approve <txId> [gas=20000000]  After the 1-day lock; sets the broadcaster to 0x…dEaD (TRD 9.1).
+      const gas = kv(args.slice(1)).gas
+      record(d, 'freeze-approve', { txId: BigInt(args[0]), hash: await approveFreeze(c, needAccount(d), key('GOV_OWNER_KEY'), BigInt(args[0]), gas ? BigInt(gas) : undefined) })
       break
+    }
     case 'challenge': {
       // challenge <statement.json> <buyer>  As the hunter (DEMO_HUNTER_KEY): pins the linked buyer's evidence path
       // (Pinata: PINATA_JWT, PINATA_GATEWAY), then SellerStake.submitLink. Refuses any buyer not "linked" with a path.

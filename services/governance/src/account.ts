@@ -324,7 +324,10 @@ export async function requestFreeze(c: Clients, account: Address, ownerKey: Hex)
   return txId
 }
 
-export async function approveFreeze(c: Clients, account: Address, ownerKey: Hex, txId: bigint): Promise<void> {
+/** Returns the approval tx hash. `gas`: explicit limit (raised-gas Sepolia; an estimate can starve the inner call). */
+export async function approveFreeze(c: Clients, account: Address, ownerKey: Hex, txId: bigint, gas?: bigint): Promise<Hex> {
   const { owned, from } = wrappers(c, account, ownerKey)
-  await settle(c, account, await owned.updateBroadcasterDelayedApproval(txId, { from }))
+  const res = await owned.updateBroadcasterDelayedApproval(txId, gas === undefined ? { from } : { from, gas: gas.toString() })
+  await settle(c, account, res)
+  return res.hash
 }
