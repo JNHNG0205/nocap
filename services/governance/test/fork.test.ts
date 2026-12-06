@@ -36,7 +36,10 @@ import {
   wrappers,
   type Clients,
 } from '../src/account.js'
-import { approve, cancel, requestCall } from '../src/actions.js'
+import { approve, attemptApprove, attemptRequest, cancel, requestCall, secondsToRelease } from '../src/actions.js'
+import { slashableAmount, submitChallenge } from '../src/challenge.js'
+import { memoryIpfs, stakeSeller, type ToolContext } from '@nocap/agent-tools'
+import { linkedBuyer, statementFor } from './statement-fixture.js'
 
 const FORK_URL = process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com'
 const DAY = 86_400
@@ -213,7 +216,7 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
 
   let slashTx: bigint
   it('approve before releaseTime → BeforeReleaseTime', async () => {
-    slashTx = await requestCall(c, account, evaluator.key, stake, slashData(challengeId, 25_000_000n))
+    ({ txId: slashTx } = await requestCall(c, account, evaluator.key, stake, slashData(challengeId, 25_000_000n)))
     const r = await revertOf(approve(c, account, executor.key, slashTx))
     expect(r.errorName).toBe('BeforeReleaseTime')
   })
@@ -256,7 +259,7 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
 
   it('cancel kills a pending request', async () => {
     await write(hunter.key, stake, sellerStakeAbi, 'submitLink', [seller.address, deployer.address, 'bafy-fake-evidence-2', 1_000_000n])
-    const txId = await requestCall(c, account, evaluator.key, stake, slashData(2n, 5_000_000n))
+    const { txId } = await requestCall(c, account, evaluator.key, stake, slashData(2n, 5_000_000n))
     await cancel(c, account, executor.key, txId)
     const { guard } = wrappers(c, account, owner.key)
     expect(Number((await guard.getTransaction(txId)).status)).toBe(4) // CANCELLED
@@ -270,7 +273,7 @@ describe.skipIf(!reachable)('governance on a Sepolia fork (real BasicFactory clo
     const { account: newAcc } = await mintAccount(c, keys)
     expect(newAcc).not.toBe(account)
     const data = encodeFunctionData({ abi: sellerStakeAbi, functionName: 'setGovernance', args: [newAcc] })
-    const txId = await requestCall(c, account, admin.key, stake, data)
+    const { txId } = await requestCall(c, account, admin.key, stake, data)
     await warp(DAY + 1)
     await approve(c, account, executor.key, txId)
     expect(await c.public.readContract({ address: stake, abi: sellerStakeAbi, functionName: 'governance' })).toBe(newAcc)
@@ -319,7 +322,7 @@ describe.skipIf(!reachable)('full plan in one configure run: SeedList, Feedback,
     c.public.readContract({ address, abi, functionName, args }) as Promise<any>
   /** Request as `who`, check the early approve is refused, wait the 1-day lock, approve as EXECUTOR. */
   const timeLocked = async (who: { key: Hex }, target: Address, data: Hex) => {
-    const txId = await requestCall(c, account, who.key, target, data)
+    const { txId } = await requestCall(c, account, who.key, target, data)
     expect((await revertOf(approve(c, account, executor.key, txId))).errorName).toBe('BeforeReleaseTime')
     await warp(DAY + 1)
     const receipt = await c.public.getTransactionReceipt({ hash: await approve(c, account, executor.key, txId) })
@@ -428,5 +431,152 @@ describe.skipIf(!reachable)('full plan in one configure run: SeedList, Feedback,
     const data = encodeFunctionData({ abi: seedListAbi, functionName: 'setGovernance', args: [admin.address] })
     const r = await revertOf(requestCall(c, account, admin.key, targets.evaluatorRegistry, data))
     expect(r.errorName).toBe('TargetNotWhitelisted')
+  })
+})
+
+// PRD 9.3 / 10, TRD 9.6: the demo slash pipeline, end to end, with the same functions the CLI runs.
+// stake (D's agent tool) → challenge from a statement's evidence path → EVALUATOR request → early approve
+// and wrong-role attempts mined and reverted ON CHAIN → 1-day warp → EXECUTOR approve → burn + bounty.
+describe.skipIf(!reachable)('demo slash pipeline: stake → challenge → request → rejected attempts → slash', { timeout: 120_000 }, () => {
+  let anvil: Awaited<ReturnType<typeof startAnvil>>
+  let c: Clients
+  let test: ReturnType<typeof createTestClient>
+  let account: Address
+  let token: Address, stake: Address
+  const linkedBuyerAddr = dev(10).address
+  const unknownBuyerAddr = dev(11).address
+  const ipfs = memoryIpfs()
+  const BURN = '0x000000000000000000000000000000000000dEaD' as Address
+  const tokenAbi = () => artifact('MockUSDC').abi
+  const balance = (a: Address) => c.public.readContract({ address: token, abi: tokenAbi(), functionName: 'balanceOf', args: [a] }) as Promise<bigint>
+  const stakeOf = (a: Address) => c.public.readContract({ address: stake, abi: sellerStakeAbi, functionName: 'stakeOf', args: [a] })
+  const statement = () =>
+    statementFor(seller.address, [
+      linkedBuyer(linkedBuyerAddr, seller.address, 5),
+      { ...linkedBuyer(unknownBuyerAddr, seller.address, 3), label: 'unknown', rule: 6, linkType: undefined, evidence: [] },
+    ])
+  const mint = async (to: Address, amount: bigint) => {
+    const w = c.wallet(deployer.key)
+    const hash = await w.writeContract({ address: token, abi: tokenAbi(), functionName: 'mint', args: [to, amount], account: w.account!, chain: c.chain })
+    expect((await c.public.waitForTransactionReceipt({ hash })).status).toBe('success')
+  }
+  const mined = async (hash: Hex) => (await c.public.getTransactionReceipt({ hash })).status
+
+  beforeAll(async () => {
+    for (let i = 0; ; i++) {
+      try {
+        anvil = await startAnvil(['--fork-url', FORK_URL, '--gas-limit', '300000000', '--retries', '10'])
+        break
+      } catch (e) {
+        if (i === 7) throw e
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+    }
+    c = makeClients(anvil.url)
+    test = createTestClient({ mode: 'anvil', chain: c.chain, transport: http(anvil.url) })
+    for (const a of [owner, broadcaster, recovery, evaluator, admin, executor, hunter, seller, deployer]) {
+      await test.setBalance({ address: a.address, value: 10n ** 21n })
+    }
+    account = (await mintAccount(c, { ownerKey: owner.key, broadcaster: broadcaster.address, recovery: recovery.address })).account
+    const deploy = async (name: string, args: unknown[] = []) => {
+      const { abi, bytecode } = artifact(name)
+      const w = c.wallet(deployer.key)
+      const hash = await w.deployContract({ abi, bytecode, args, account: w.account!, chain: c.chain })
+      return (await c.public.waitForTransactionReceipt({ hash })).contractAddress!
+    }
+    token = await deploy('MockUSDC')
+    // The Sepolia SellerStake's values: bond 1 USDC, ttl 3 days, withdrawDelay 1 day, slashMultiple 5, challenger 20%.
+    stake = await deploy('SellerStake', [token, account, 1_000_000n, BigInt(3 * DAY), BigInt(DAY), 5, 2000])
+    const plan = buildPermissionPlan({ sellerStake: stake }, { evaluator: evaluator.address, admin: admin.address, executor: executor.address })
+    await applyPermissionPlan(c, account, plan, { ownerKey: owner.key, broadcasterKey: broadcaster.key }, { allowPartial: true })
+    await mint(seller.address, 50_000_000n) // MockUSDC mint is open, as on Sepolia
+    await mint(hunter.address, 1_000_000n) // exactly the bond
+  }, 600_000)
+
+  afterAll(async () => {
+    await anvil?.stop()
+  })
+
+  it('seller stakes $50 with the agent tool stakeSeller', async () => {
+    const ctx = { client: c.public, wallet: c.wallet(seller.key) } as unknown as Pick<ToolContext, 'client' | 'wallet'>
+    const r = await stakeSeller(ctx, { sellerStake: stake, amount: 50_000_000n })
+    expect(r.newStake).toBe(50_000_000n)
+    expect(r.approveTx).toMatch(/^0x/)
+    expect(await stakeOf(seller.address)).toBe(50_000_000n)
+  })
+
+  it('challenge refuses an "unknown" buyer before sending anything', async () => {
+    const nonce = await c.public.getTransactionCount({ address: hunter.address })
+    await expect(submitChallenge(c, hunter.key, stake, statement(), unknownBuyerAddr, ipfs)).rejects.toThrow(/not "linked"/)
+    expect(await c.public.getTransactionCount({ address: hunter.address })).toBe(nonce)
+  })
+
+  let challengeId: bigint
+  it('challenge submits the linked buyer: evidence file pinned, its CID on chain, fakeAmount $5', async () => {
+    const r = await submitChallenge(c, hunter.key, stake, statement(), linkedBuyerAddr, ipfs)
+    challengeId = r.challengeId
+    expect(challengeId).toBe(1n)
+    expect(r.fakeAmount).toBe(5_000_000n)
+    const receipt = await c.public.getTransactionReceipt({ hash: r.hash })
+    const ev = receipt.logs
+      .filter((l) => l.address.toLowerCase() === stake.toLowerCase())
+      .map((l) => decodeEventLog({ abi: sellerStakeAbi, data: l.data, topics: l.topics }))
+      .find((e) => e.eventName === 'LinkSubmitted')
+    expect(ev?.args).toMatchObject({ id: 1n, seller: seller.address, buyer: linkedBuyerAddr, challenger: hunter.address, fakeAmount: 5_000_000n, evidenceCid: r.evidenceCid })
+    const doc = JSON.parse(new TextDecoder().decode(await ipfs.get(r.evidenceCid)))
+    expect(doc).toMatchObject({ kind: 'nocap.link-evidence', buyer: linkedBuyerAddr, label: 'linked', statementHash: statement().statementHash })
+    expect(doc.evidence).toEqual(statement().buyers[0].evidence)
+    expect(await balance(hunter.address)).toBe(0n) // the bond is held
+  })
+
+  let slashTx: bigint
+  it('EVALUATOR requests executeSlash for 5 × $5 = $25', async () => {
+    const amount = await slashableAmount(c, stake, challengeId, BigInt(DAY))
+    expect(amount).toBe(25_000_000n)
+    const data = encodeFunctionData({ abi: sellerStakeAbi, functionName: 'executeSlash', args: [challengeId, amount] })
+    const r = await requestCall(c, account, evaluator.key, stake, data)
+    slashTx = r.txId
+    expect(await mined(r.hash)).toBe('success')
+    expect(await secondsToRelease(c, account, slashTx, owner.address)).toBeGreaterThan(BigInt(DAY - 60))
+  })
+
+  it('EXECUTOR approve before the lock: mined and reverted on chain, BeforeReleaseTime', async () => {
+    const r = await attemptApprove(c, account, executor.key, slashTx)
+    expect(await mined(r.hash)).toBe('reverted')
+    expect(r.errorName).toBe('BeforeReleaseTime')
+  })
+
+  it('EVALUATOR approve (wrong role): mined and reverted on chain, NoPermission(evaluator)', async () => {
+    const r = await attemptApprove(c, account, evaluator.key, slashTx)
+    expect(await mined(r.hash)).toBe('reverted')
+    expect(r.errorName).toBe('NoPermission')
+    expect(String((r.args as { caller: string }).caller).toLowerCase()).toBe(evaluator.address.toLowerCase())
+  })
+
+  it('ADMIN requests executeSlash (wrong role): mined and reverted on chain, NoPermission(admin)', async () => {
+    const data = encodeFunctionData({ abi: sellerStakeAbi, functionName: 'executeSlash', args: [challengeId, 25_000_000n] })
+    const r = await attemptRequest(c, account, admin.key, stake, data)
+    expect(await mined(r.hash)).toBe('reverted')
+    expect(r.errorName).toBe('NoPermission')
+    expect(String((r.args as { caller: string }).caller).toLowerCase()).toBe(admin.address.toLowerCase())
+    expect(await stakeOf(seller.address)).toBe(50_000_000n) // nothing moved
+  })
+
+  it('after 1 day, EXECUTOR approves: $25 slashed, $20 to 0x…dEaD, $5 + $1 bond to the challenger', async () => {
+    const burnBefore = await balance(BURN)
+    await test.increaseTime({ seconds: DAY + 1 })
+    await test.mine({ blocks: 1 })
+    expect(await secondsToRelease(c, account, slashTx, owner.address)).toBeLessThanOrEqual(0n)
+    const hash = await approve(c, account, executor.key, slashTx)
+    const receipt = await c.public.getTransactionReceipt({ hash })
+    expect(readInnerOutcomes(receipt, { address: account }).map((o) => [o.txId, o.statusName])).toEqual([[slashTx, 'COMPLETED']])
+    const executed = receipt.logs
+      .filter((l) => l.address.toLowerCase() === stake.toLowerCase())
+      .map((l) => decodeEventLog({ abi: sellerStakeAbi, data: l.data, topics: l.topics }))
+      .find((e) => e.eventName === 'SlashExecuted')
+    expect(executed?.args).toMatchObject({ id: challengeId, seller: seller.address, buyer: linkedBuyerAddr, slashed: 25_000_000n, reward: 5_000_000n, burned: 20_000_000n })
+    expect(await balance(hunter.address)).toBe(6_000_000n)
+    expect((await balance(BURN)) - burnBefore).toBe(20_000_000n)
+    expect(await stakeOf(seller.address)).toBe(25_000_000n)
   })
 })

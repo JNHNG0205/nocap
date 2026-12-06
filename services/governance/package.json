@@ -6,6 +6,7 @@
   "dependencies": {
     "@bloxchain/contracts": "^2.0.0",
     "@bloxchain/sdk": "^2.0.2",
+    "@nocap/agent-tools": "workspace:*",
     "@nocap/shared": "workspace:*",
     "viem": "^2.58.8"
   },
