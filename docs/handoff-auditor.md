@@ -75,7 +75,7 @@ but writes no ENS record (ENS is Sepolia only); pin the file to publish it.
 |---|---|---|---|---|
 | 1 | D | Sepolia addresses of `gas-faucet`, `sim-exchange`, `seed-1..3`, `weatherbot`, `newsbot` (from `DEMO_MNEMONIC`) | Hub list, seed list, every real audit | **Blocking** |
 | 2 | D | Sepolia seeding run (the 8 scenarios) and its run file `services/agents/runs/sepolia-<escrow>.json` | The PRD 7 statement on Sepolia | Blocking, after 1 |
-| 3 | E | `ens:setup` with `AUDITOR_ADDRESS=0x9179bbACE03cEAE7c4B0fA41Aa6eF2C969047a10` | `publish` (ENS audit records) | `ens:setup` was run with this auditor address (it is the `AUDITOR_ADDRESS` in E's `.env.ens`). The auditor's audit-key roles on each agent resolver are **not yet checked on-chain** (`ens:setup acl`) |
+| 3 | E | `ens:setup` with `AUDITOR_ADDRESS=0x9179bbACE03cEAE7c4B0fA41Aa6eF2C969047a10` | `publish` (ENS audit records) | `ens:setup` was run with this auditor address (it is the `AUDITOR_ADDRESS` in E's `.env.ens`). `ens:setup acl` (2026-12-06, simulated, `audited-profit`) on both `weatherbot` and `newsbot`: the agent's write reverts with `EACUnauthorizedAccountRoles`, the auditor's is allowed. `real-customers` and `audit-link` were not checked individually |
 | 4 | E | WeatherBot's ENS name (`weatherbot.nocap.eth`?) | `--ens`, ENSIP-28 accounts, `publish` | **Done.** `weatherbot.nocap.eth` and `newsbot.nocap.eth` resolve on Sepolia; `agent-context` is written. Endpoints, refund terms and `nocap.enc-pubkey` are not (D's `register_agent`) |
 | 5 | C | `SeedList.update(seed-hash)` through governance | Seed list anchored (warning until then) | After B commits the seed list |
 | 6 | D | Real-Pinata `audit_revenue` run: pinned CID = auditor CID | Confidence that `audit-link` resolves | Check |
