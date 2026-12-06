@@ -61,10 +61,39 @@ sending nothing. The auditor key stays with B.
 - **Optional:** add `identityRegistry` and `reputationRegistry` to `deployments/11155111.json`. For now the
   auditor reads them from `11155111-demo.json`.
 
-## Open
+## Dependencies
 
-- [ ] D's addresses → B fills in `config/hub-list.json` and `config/seed-list.json` → C anchors the seed list.
-- [ ] E's `ens:setup` with the auditor address; fund the auditor with ~0.05 Sepolia ETH.
-- [ ] Full Sepolia audit of WeatherBot after seeding, then publish, then rerun (PRD 10).
-- [ ] Team: audit the Tachi deployment too, or only Sepolia? The indexer uses Etherscan, so Tachi needs a
-      `tachi_*` log reader.
+### What B needs from the team
+
+| # | From | What | Blocks | State |
+|---|---|---|---|---|
+| 1 | D | Sepolia addresses of `gas-faucet`, `sim-exchange`, `seed-1..3`, `weatherbot`, `newsbot` (from `DEMO_MNEMONIC`) | Hub list, seed list, every real audit | **Blocking** |
+| 2 | D | Sepolia seeding run (the 8 scenarios) and its run file `services/agents/runs/sepolia-<escrow>.json` | The PRD 7 statement on Sepolia | Blocking, after 1 |
+| 3 | E | `ens:setup` with `AUDITOR_ADDRESS=0x9179bbACE03cEAE7c4B0fA41Aa6eF2C969047a10` | `publish` (ENS audit records) | **Blocking** |
+| 4 | E | WeatherBot's ENS name (`weatherbot.nocap.eth`?) | `--ens`, ENSIP-28 accounts, `publish` | Blocking, with 3 |
+| 5 | C | `SeedList.update(seed-hash)` through governance | Seed list anchored (warning until then) | After B commits the seed list |
+| 6 | D | Real-Pinata `audit_revenue` run: pinned CID = auditor CID | Confidence that `audit-link` resolves | Check |
+| 7 | A | `identityRegistry`, `reputationRegistry` in `deployments/11155111.json` | Nothing (fallback: `11155111-demo.json`) | Optional |
+| 8 | Team | Audit Tachi too, or Sepolia only? Tachi needs a `tachi_*` log reader instead of Etherscan | Tachi statement | Decision |
+
+### What the team needs from B
+
+| # | For | What | State |
+|---|---|---|---|
+| 1 | E | Auditor address for `ens:setup`: `0x9179bbACE03cEAE7c4B0fA41Aa6eF2C969047a10` | Given |
+| 2 | E | Statement format: `Statement` in `packages/shared/src/statement.ts`; `audit-link` = `ipfs://<cid>`; new optional `overrideTx`, `declaredAccounts` | Given |
+| 3 | E | Published WeatherBot statement on IPFS and ENS, for the dashboard | After D 1–2, E 3–4 |
+| 4 | D | Stable CLI output for `audit_revenue` / `rerun_audit`: `written <file>`, `cid <cid>`, `MATCH` | Given |
+| 5 | C | Committed `config/seed-list.json`, so `seed-hash` gives the value to anchor | After D 1 |
+| 6 | All | Hub list with D's faucet and simulated exchange, labelled for the dashboard | After D 1 |
+
+### B's own setup
+
+- [ ] Fund the auditor `0x9179…7a10` with ~0.05 Sepolia ETH (ENS writes).
+- [ ] Add `SEPOLIA_RPC_URL` to `services/auditor/.env` (ENS reads at past blocks).
+- [ ] Back up `AUDITOR_PRIVATE_KEY`. It never leaves B's machine; others simulate with `AUDITOR_ADDRESS`.
+
+### Order
+
+D addresses → B hub list + seed list → C anchors seed list · E `ens:setup` → D seeds Sepolia →
+B audits WeatherBot, publishes, reruns (PRD 10) → E shows it on the dashboard.
