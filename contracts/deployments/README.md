@@ -78,7 +78,7 @@ Redeployed so the fixed evaluator list is role C's evaluator service keys (commi
 
 ## Tachi Signet end-to-end demo (PRD 9.2), run 2026-12-06T04:35Z
 
-All actors are team-run test agents (`deployments/1413695561-demo.json` has their addresses). WeatherBot is agent #0 on the new IdentityRegistryLite, discovered by its on-chain `capabilities` metadata. The verdicts were sent by role C's evaluator service, not by the script (commit b25ac3b): job #1 completed by the main key, job #2 rejected on format by the backup key (PRD scenario 8). The demo file's `note` field still says "scripted deterministic checks only" and its `gasUsed` is 0 for the two verdict steps: both are artefacts of `demo.ts`, not of the run.
+All actors are team-run test agents (`deployments/1413695561-demo.json` has their addresses). WeatherBot is agent #0 on the new IdentityRegistryLite, discovered by its on-chain `capabilities` metadata. The verdicts were sent by role C's evaluator service, not by the script (commit b25ac3b): job #1 completed by the main key, job #2 rejected on format by the backup key (PRD scenario 8). The verdict steps' gas (75,855 and 53,793) is read from their Tachi receipts.
 
 | # | Step | Actor | Tx |
 |---|---|---|---|

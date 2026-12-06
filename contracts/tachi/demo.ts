@@ -217,7 +217,8 @@ for (const job of jobs) {
   const by = getAddress(`0x${log.topics[2].slice(-40)}`);
   const label = `evaluator service ${state === 4 ? "APPROVES" : "REJECTS"} job #${job.id} (${state === 4 ? "seller paid" : "buyer refunded"})`;
   const tx = log.tx_hash.replace(/^0x/, ""); // same form as the other Tachi steps
-  steps.push({ step: label, actor: `evaluator-service ${by}`, tx, explorer: `${EXPLORER}/tx/${tx}`, gasUsed: 0 });
+  const gasUsed = Number((await client.getEvmReceipt(tx)).gas_used);
+  steps.push({ step: label, actor: `evaluator-service ${by}`, tx, explorer: `${EXPLORER}/tx/${tx}`, gasUsed });
   console.log(`✓ ${label.padEnd(52)} ${by}`);
 }
 
@@ -244,7 +245,7 @@ console.log("\n" + JSON.stringify(summary, null, 2));
 
 const record = {
   network: "tachi-signet", chainId: Number(EVM_CHAIN_ID), ranAt: new Date().toISOString(),
-  note: "All actors are team-run test agents. Evaluator ran scripted deterministic checks only.",
+  note: "Buyer, sellers and deployer are team-run test agents. Verdicts were sent by role C's evaluator service (services/evaluator), not by this script.",
   actors: Object.fromEntries([deployer, ...evaluators, buyer, weatherBot, newsBot].map((a) => [a.name, a.address])),
   agentId: String(agentId), summary, steps,
 };
