@@ -18,6 +18,14 @@
     {
       "action": "freeze-request",
       "txId": "4"
+    },
+    {
+      "action": "request-call:evaluator",
+      "txId": "5"
+    },
+    {
+      "action": "request-call:evaluator",
+      "txId": "6"
     }
   ],
   "account": "0x726aeff7dc7BB547723a1234922E5C25E3CA7F63",
