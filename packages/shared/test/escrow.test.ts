@@ -44,6 +44,7 @@ test('loadAddresses reads A\'s Sepolia deployment file', () => {
     escrow: '0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC',
     usdc: '0x408Aabc54d67f6909fa6043eD8Ef503a09b8aeeC',
     deployBlock: 12275646,
+    identityRegistry: '0x8004A818BFB912233c491871b3d84c89A494BD9e', // official ERC-8004, from 11155111-demo.json
   })
 })
 

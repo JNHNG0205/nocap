@@ -6,7 +6,7 @@ import type { Abi, Address, Hex, PublicClient, WalletClient } from 'viem'
 
 const OUT = new URL('../../../contracts/out/', import.meta.url)
 
-function artifact(name: string): { abi: Abi; bytecode: Hex } {
+export function artifact(name: string): { abi: Abi; bytecode: Hex } {
   const file = new URL(`${name}.sol/${name}.json`, OUT)
   if (!existsSync(file)) throw new Error(`contracts/out/${name}.sol missing: run forge build in contracts/`)
   const a = JSON.parse(readFileSync(file, 'utf8'))

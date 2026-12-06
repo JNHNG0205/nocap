@@ -23,6 +23,7 @@ import type { Ipfs } from './ipfs.js'
 
 export { fsIpfs, memoryIpfs, pinataIpfs, type Ipfs, type PinataOptions } from './ipfs.js'
 export * from './delivery.js'
+export * from './teammates.js'
 
 export type ToolContext = {
   client: PublicClient
@@ -219,26 +220,4 @@ export async function requestEvaluation(ctx: ToolContext, input: { jobId: bigint
 export async function claimRefund(ctx: ToolContext, input: { jobId: bigint }) {
   const receipt = await send(ctx, 'claimRefund', [input.jobId])
   return { txHash: receipt.transactionHash }
-}
-
-// --- Wrappers over teammates' work (TRD 10) ---
-
-/** TODO(E): ERC-8004 identity + ENS subname and records + encryption key. Wraps E's ENS setup. */
-export async function registerAgent(_input: unknown): Promise<never> {
-  throw new Error('register_agent: not wired yet. Owner: E (ENS, packages/shared/src/ens) and A (ERC-8004).')
-}
-
-/** TODO(E): discovery by agent-context capability tags across subnames (TRD 7.3). */
-export async function discoverAgents(_input: unknown): Promise<never> {
-  throw new Error('discover_agents: not wired yet. Owner: E (ENS discovery).')
-}
-
-/** TODO(B): runs the auditor, publishes the statement and ENS audit records (TRD 6). */
-export async function auditRevenue(_input: unknown): Promise<never> {
-  throw new Error('audit_revenue: not wired yet. Owner: B (services/auditor).')
-}
-
-/** TODO(B): recomputes a published statement and reports whether it matches (TRD 6.8). */
-export async function rerunAudit(_input: unknown): Promise<never> {
-  throw new Error('rerun_audit: not wired yet. Owner: B (services/auditor).')
 }

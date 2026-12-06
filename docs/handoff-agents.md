@@ -17,7 +17,7 @@ Everything is on branch `jm`, one commit per change, each citing TRD sections. D
 | `agent-tools/src/delivery.ts` | Seal and open deliveries in C's format (TRD 3.2, 4.1–4.3) | Done, matches C's vectors |
 | `packages/shared/escrow` | A's Escrow and MockUSDC ABIs, generated from `contracts/out` | Done, a test fails when it is stale |
 | `packages/shared/addresses` | Reads `contracts/deployments/<chainId>.json` | Done, fails loudly naming the file |
-| `packages/agent-tools` | hire, deliver, fetch, confirm, request evaluation, refund (TRD 10); IPFS stores | Done. `register_agent`, `discover_agents` (E) and `audit_revenue`, `rerun_audit` (B) are placeholders that throw |
+| `packages/agent-tools` | hire, deliver, fetch, confirm, request evaluation, refund (TRD 10); IPFS stores | Done, all nine TRD 10 tools. `register_agent` (ERC-8004 + the agent's own ENS records; E still creates the subname), `discover_agents` (E's records), `audit_revenue`/`rerun_audit` (B's CLI, statement pinned to IPFS) live in `src/teammates.ts` |
 | `services/agents` | WeatherBot, NewsBot, 3 seed-list sellers, the seller watcher, seeding script | Done on Anvil; Sepolia blocked on C |
 
 - **Tests:** shared 12, agent-tools 4, agents 17 (integration tests on Anvil against A's contracts), plus A's 60
@@ -92,7 +92,7 @@ deliverable, ephPriv, nonce }`, `chainId` and `jobId` as decimal strings.
 ### E: ENS, frontend, pitch
 - **Use:** `loadAddresses`, `readJob` and the ABIs from `@nocap/shared` (Node only for addresses). Seeded run
   files list every demo wallet and job.
-- **Need from you:** the ENS setup and discovery that `register_agent` and `discover_agents` wrap.
+- **Need from you:** `ens:setup agent <label> <addr>` for each demo agent before `register_agent` writes its records.
 
 ## Sepolia seeding
 
