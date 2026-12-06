@@ -66,17 +66,12 @@ Slashing, the evaluator list, the seed list and feedback overrides go only throu
 
 ### UML sequence diagram
 
-<details>
-  <summary><strong>Expand the full sequence: hire, settle, audit, verify, slash</strong></summary>
-
 <div align="center">
   <a href="docs/diagrams/nocap-uml-sequence.png">
     <img src="docs/diagrams/nocap-uml-sequence.png" alt="NoCap UML sequence diagram: discovery and funding, the three ways a job settles, feedback, the audit, public verification and the time-locked slash" width="1000" />
   </a>
   <p><sub>Click the diagram to view it at full resolution. Editable source: <a href="docs/diagrams/nocap-uml-sequence.excalidraw">nocap-uml-sequence.excalidraw</a>.</sub></p>
 </div>
-
-</details>
 
 ---
 
