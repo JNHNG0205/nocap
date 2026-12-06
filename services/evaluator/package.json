@@ -2,5 +2,19 @@
   "name": "@nocap/evaluator",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@nocap/shared": "workspace:*",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "viem": "^2.58.8"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "start": "tsx src/main.ts"
+  },
+  "devDependencies": {
+    "@noble/curves": "^2.4.0"
+  }
 }

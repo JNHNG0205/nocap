@@ -1,7 +1,8 @@
 /** Revenue statement format (TRD 6.7). Produced by services/auditor, read by the dashboard and agent tools. */
 
-export type Address = `0x${string}`;
-export type Hex = `0x${string}`;
+import type { Address, Hex } from "viem";
+
+export type { Address };
 
 export type Label = "linked" | "unknown" | "independent";
 
