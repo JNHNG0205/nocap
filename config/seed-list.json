@@ -1,4 +1,8 @@
 {
-  "version": 1,
-  "sellers": []
+  "version": 2,
+  "sellers": [
+    "0x53216CC6396Ea23bD4f466112fffb6F660D0b1F0",
+    "0xeDb3E5ea51d82839c53454AA42c5343498080A81",
+    "0x45a756DD8CE6349575287060C30Ee484b7Be7f6d"
+  ]
 }
