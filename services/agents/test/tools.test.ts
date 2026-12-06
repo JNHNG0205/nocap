@@ -79,14 +79,14 @@ test('deliver refuses a job that is not yours; confirm refuses a tampered blob',
   await assert.rejects(confirmDelivery({ ...env.ctx(buyer), ipfs }, { jobId, buyerSk: keys.secretKey }), /does not match ciphertextHash/)
 })
 
-test('readJob finds old events behind a provider that refuses ranges over 500 blocks', async () => {
+test('readJob finds old events behind a provider that refuses ranges over 100 blocks', async () => {
   const buyer = env.anvil.account(1)
   const seller = env.anvil.account(2)
   const keys = generateEncryptionKeyPair()
   await env.mint(buyer, usd(1))
   const { jobId } = await hireAgent(env.ctx(buyer), { seller: seller.address, request: 'old', agentContext, amount: usd(1), buyerEncPk: keys.publicKey })
   const d = await deliver(env.ctx(seller), { jobId, content: 'x' })
-  await env.anvil.testClient.mine({ blocks: 5000 })
+  await env.anvil.testClient.mine({ blocks: 300 }) // anvil_mine slows down sharply with size: 5,000 took ~97 s
 
   const ranges: bigint[] = []
   const real = env.client
@@ -96,7 +96,7 @@ test('readJob finds old events behind a provider that refuses ranges over 500 bl
       if (args.method === 'eth_getLogs') {
         const span = BigInt(args.params[0].toBlock) - BigInt(args.params[0].fromBlock) + 1n
         ranges.push(span)
-        if (span > 500n) throw new Error('block range too large')
+        if (span > 100n) throw new Error('block range too large')
       }
       return real.request(args as never)
     }) as typeof real.request,
@@ -104,8 +104,10 @@ test('readJob finds old events behind a provider that refuses ranges over 500 bl
   const job = await readJob({ client: capped, addresses: env.addresses }, jobId)
   assert.equal(job.buyerEncKey, keys.publicKey)
   assert.equal(job.deliveryCid, d.cid)
-  assert.deepEqual(ranges.slice(0, 3), [2000n, 1000n, 500n]) // halved until accepted
-  assert.ok(ranges.slice(2).every((r) => r <= 500n), `windows: ${ranges}`)
+  // 2000 → 1000 → 500 → 250 → 125 refused (the first ones clamped to the chain's start), 62 accepted,
+  // then several 62-block windows back to the job's events.
+  assert.ok(ranges.slice(0, 5).every((r) => r > 100n) && ranges[5] === 62n, `windows: ${ranges}`)
+  assert.ok(ranges.length > 6 && ranges.slice(5).every((r) => r <= 100n), `windows: ${ranges}`)
 
   // A deployBlock after the job's events is a configuration error, not a silent empty key.
   const head = await env.client.getBlockNumber()
