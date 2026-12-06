@@ -1,120 +1,134 @@
 {
   "network": "tachi-signet",
   "chainId": 1413695561,
-  "ranAt": "2026-12-05T07:26:15.659Z",
+  "ranAt": "2026-12-06T04:35:59.652Z",
   "note": "All actors are team-run test agents. Evaluator ran scripted deterministic checks only.",
   "actors": {
-    "deployer": "0x4B5923C3DF504015552BD3933709ab79212d575E",
-    "evaluator1": "0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc",
-    "evaluator2": "0x3044bA03aa5FD6D4D4b3ca25D04BaEaB9b9f339F",
-    "buyer": "0xc66597bAC5bA5664A55bcE553277080cd344c763",
-    "WeatherBot": "0xAfEC47c95b8272Df97baDFF66268A811f118e358",
-    "NewsBot": "0xbA136d6631A9512Db48e011d416cF86996D5654F"
+    "deployer": "0x05Acf9aC62C841C07257714cF6df77f23Ea87187",
+    "evaluator-service-1": "0x13230DE4d43EE2a2E2bDf9f478A748D59168a4B0",
+    "evaluator-service-2": "0xc78AeeD3696b0f5D74755d32fb1E5Ff61166F252",
+    "buyer": "0xc452F0Cf0E71CA0453e7408F1cb32DaC5f4D2eBD",
+    "WeatherBot": "0xc815819f1bC604A56c9Da80051531ab69d1aE4b0",
+    "NewsBot": "0x9DAEC994261b4078DbB7ba344eB841D40b168Bf5"
   },
   "agentId": "0",
   "summary": {
     "jobs": [
       {
-        "jobId": "3",
+        "jobId": "1",
         "request": "Forecast for Singapore on 2026-12-06",
         "state": "Completed"
       },
       {
-        "jobId": "4",
+        "jobId": "2",
         "request": "Forecast for London on 2026-12-06",
         "state": "Rejected"
       }
     ],
     "balances": {
-      "buyer": 197,
-      "WeatherBot": 2,
-      "escrow": 1
+      "buyer": 99,
+      "WeatherBot": 1,
+      "escrow": 0
     },
     "feedbackEntries": 2
   },
   "steps": [
     {
-      "step": "fund 1 actors' gas, mint 100 mUSDC to buyer",
-      "actor": "deployer 0x4B5923C3DF504015552BD3933709ab79212d575E",
-      "tx": "0f6fdc76e7349b217b418bfc5053587bfc01c37c9807003eb78bee6a29f0cb56",
-      "explorer": "https://signet.tachibtcscan.com/tx/0f6fdc76e7349b217b418bfc5053587bfc01c37c9807003eb78bee6a29f0cb56",
-      "gasUsed": 33884
+      "step": "fund 5 actors' gas, mint 100 mUSDC to buyer",
+      "actor": "deployer 0x05Acf9aC62C841C07257714cF6df77f23Ea87187",
+      "tx": "0cac70caae33d3c51aa7f71836c492b29f42eef4b2d35c9b4105894c14f27e2b",
+      "explorer": "https://signet.tachibtcscan.com/tx/0cac70caae33d3c51aa7f71836c492b29f42eef4b2d35c9b4105894c14f27e2b",
+      "gasUsed": 68084
+    },
+    {
+      "step": "register WeatherBot (capabilities: weather,forecast)",
+      "actor": "WeatherBot 0xc815819f1bC604A56c9Da80051531ab69d1aE4b0",
+      "tx": "4e13a4dd3374a622a061071879fcfee871852d6d8eab2ff8f3a7dfeb5e4354cc",
+      "explorer": "https://signet.tachibtcscan.com/tx/4e13a4dd3374a622a061071879fcfee871852d6d8eab2ff8f3a7dfeb5e4354cc",
+      "gasUsed": 367834
+    },
+    {
+      "step": "register NewsBot (capabilities: news,headlines)",
+      "actor": "NewsBot 0x9DAEC994261b4078DbB7ba344eB841D40b168Bf5",
+      "tx": "2b64035649a3c510cbae888d4fcb6f597c682b7bb1a07cfdb3451a578c618b2a",
+      "explorer": "https://signet.tachibtcscan.com/tx/2b64035649a3c510cbae888d4fcb6f597c682b7bb1a07cfdb3451a578c618b2a",
+      "gasUsed": 258778
     },
     {
       "step": "buyer approves escrow for 2 mUSDC",
-      "actor": "buyer 0xc66597bAC5bA5664A55bcE553277080cd344c763",
-      "tx": "82e10d92f45ed35d0f25f1eb8b9a4aa407ff9b082613c905136e05e609108eb9",
-      "explorer": "https://signet.tachibtcscan.com/tx/82e10d92f45ed35d0f25f1eb8b9a4aa407ff9b082613c905136e05e609108eb9",
+      "actor": "buyer 0xc452F0Cf0E71CA0453e7408F1cb32DaC5f4D2eBD",
+      "tx": "c1a5484f0f0f16f07e40b72f2defab55389bd2174a5289316d74964f5f0cd6db",
+      "explorer": "https://signet.tachibtcscan.com/tx/c1a5484f0f0f16f07e40b72f2defab55389bd2174a5289316d74964f5f0cd6db",
       "gasUsed": 45935
     },
     {
       "step": "hire WeatherBot: \"Forecast for Singapore on 2026-12-06\" ($1)",
-      "actor": "buyer 0xc66597bAC5bA5664A55bcE553277080cd344c763",
-      "tx": "daf8af7904197b3b3c613f9a3975c198b31075197917fb1640bb8d6331794a63",
-      "explorer": "https://signet.tachibtcscan.com/tx/daf8af7904197b3b3c613f9a3975c198b31075197917fb1640bb8d6331794a63",
-      "gasUsed": 221766
+      "actor": "buyer 0xc452F0Cf0E71CA0453e7408F1cb32DaC5f4D2eBD",
+      "tx": "f2b5623018bd9b10257c2fdec83a751d148804b667245240793856e88137bc53",
+      "explorer": "https://signet.tachibtcscan.com/tx/f2b5623018bd9b10257c2fdec83a751d148804b667245240793856e88137bc53",
+      "gasUsed": 273090
     },
     {
       "step": "hire WeatherBot: \"Forecast for London on 2026-12-06\" ($1)",
-      "actor": "buyer 0xc66597bAC5bA5664A55bcE553277080cd344c763",
-      "tx": "0aaf4a874e55f4c9e84378f2641b731b79760687a38a17b31952e66600d7e7b9",
-      "explorer": "https://signet.tachibtcscan.com/tx/0aaf4a874e55f4c9e84378f2641b731b79760687a38a17b31952e66600d7e7b9",
-      "gasUsed": 216978
+      "actor": "buyer 0xc452F0Cf0E71CA0453e7408F1cb32DaC5f4D2eBD",
+      "tx": "35ffc076d0ef1a0c1f3a9d37335ba0b5bd3434829b39dca3c73892dbe27c3313",
+      "explorer": "https://signet.tachibtcscan.com/tx/35ffc076d0ef1a0c1f3a9d37335ba0b5bd3434829b39dca3c73892dbe27c3313",
+      "gasUsed": 216990
     },
     {
-      "step": "WeatherBot delivers job #3 (encrypted, bafkreibyjsg…)",
-      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
-      "tx": "d745dbe7cbc7d05149451da644602ce003130b72ef5f06bfd834aa2655cc688c",
-      "explorer": "https://signet.tachibtcscan.com/tx/d745dbe7cbc7d05149451da644602ce003130b72ef5f06bfd834aa2655cc688c",
-      "gasUsed": 60889
-    },
-    {
-      "step": "WeatherBot delivers job #4 (encrypted, bafkreigyvur…)",
-      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
-      "tx": "56ae2ab9cbec142ae365160d665535509f3902ef368756d370c04479b11cf4b7",
-      "explorer": "https://signet.tachibtcscan.com/tx/56ae2ab9cbec142ae365160d665535509f3902ef368756d370c04479b11cf4b7",
+      "step": "WeatherBot delivers job #1 (encrypted, bafkreidczc7…)",
+      "actor": "WeatherBot 0xc815819f1bC604A56c9Da80051531ab69d1aE4b0",
+      "tx": "66ef9bd7c684423f5bb3be555ea2890440d2866603fe8aadc3bfd43361cd8cc1",
+      "explorer": "https://signet.tachibtcscan.com/tx/66ef9bd7c684423f5bb3be555ea2890440d2866603fe8aadc3bfd43361cd8cc1",
       "gasUsed": 60901
     },
     {
-      "step": "WeatherBot requests evaluation of job #3",
-      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
-      "tx": "a531d048bedada5e17f6a296066004671b3d80cc140fe7f12d08b5579a75a8b4",
-      "explorer": "https://signet.tachibtcscan.com/tx/a531d048bedada5e17f6a296066004671b3d80cc140fe7f12d08b5579a75a8b4",
+      "step": "WeatherBot delivers job #2 (encrypted, bafkreifuj7p…)",
+      "actor": "WeatherBot 0xc815819f1bC604A56c9Da80051531ab69d1aE4b0",
+      "tx": "8910750eb569018071a22228c435cd9d1b8680d40d69e13b69aca6cb7a619593",
+      "explorer": "https://signet.tachibtcscan.com/tx/8910750eb569018071a22228c435cd9d1b8680d40d69e13b69aca6cb7a619593",
+      "gasUsed": 60901
+    },
+    {
+      "step": "WeatherBot requests evaluation of job #1",
+      "actor": "WeatherBot 0xc815819f1bC604A56c9Da80051531ab69d1aE4b0",
+      "tx": "b53712fa507942fadf28dbeec0daf26be69832bb677a691a4fac054713322633",
+      "explorer": "https://signet.tachibtcscan.com/tx/b53712fa507942fadf28dbeec0daf26be69832bb677a691a4fac054713322633",
       "gasUsed": 35900
     },
     {
-      "step": "WeatherBot requests evaluation of job #4",
-      "actor": "WeatherBot 0xAfEC47c95b8272Df97baDFF66268A811f118e358",
-      "tx": "8e7cd2fe07e1be0e247c7617fdd8a392fa75b9079f418faa90ec53bca0b5c447",
-      "explorer": "https://signet.tachibtcscan.com/tx/8e7cd2fe07e1be0e247c7617fdd8a392fa75b9079f418faa90ec53bca0b5c447",
+      "step": "WeatherBot requests evaluation of job #2",
+      "actor": "WeatherBot 0xc815819f1bC604A56c9Da80051531ab69d1aE4b0",
+      "tx": "7d00a06e243d3d87a1d6a1069a75c2390c92175d28d5c6e374dbea8f61f40e8b",
+      "explorer": "https://signet.tachibtcscan.com/tx/7d00a06e243d3d87a1d6a1069a75c2390c92175d28d5c6e374dbea8f61f40e8b",
       "gasUsed": 35900
     },
     {
-      "step": "evaluator1 APPROVES job #3 (seller paid)",
-      "actor": "evaluator1 0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc",
-      "tx": "cf0b553211244910a510e0ce89bff34623ad6e3dd4c7ac75602b0cc1fc0035ef",
-      "explorer": "https://signet.tachibtcscan.com/tx/cf0b553211244910a510e0ce89bff34623ad6e3dd4c7ac75602b0cc1fc0035ef",
-      "gasUsed": 58711
+      "step": "evaluator service APPROVES job #1 (seller paid)",
+      "actor": "evaluator-service 0x13230DE4d43EE2a2E2bDf9f478A748D59168a4B0",
+      "tx": "ac37223ec936827242cd17a62a8d1c0f64df4e1be33432f2d4e8b73d1e55f2b5",
+      "explorer": "https://signet.tachibtcscan.com/tx/ac37223ec936827242cd17a62a8d1c0f64df4e1be33432f2d4e8b73d1e55f2b5",
+      "gasUsed": 0
     },
     {
-      "step": "evaluator2 REJECTS job #4 (buyer refunded)",
-      "actor": "evaluator2 0x3044bA03aa5FD6D4D4b3ca25D04BaEaB9b9f339F",
-      "tx": "85359d9c7cfdf1709a4fd443e604ff605d0aa7aad1f469b73cb7c4f8709ae096",
-      "explorer": "https://signet.tachibtcscan.com/tx/85359d9c7cfdf1709a4fd443e604ff605d0aa7aad1f469b73cb7c4f8709ae096",
-      "gasUsed": 58537
+      "step": "evaluator service REJECTS job #2 (buyer refunded)",
+      "actor": "evaluator-service 0xc78AeeD3696b0f5D74755d32fb1E5Ff61166F252",
+      "tx": "08d423296a5655bfb1305309a6feb6f2f91473a59ee6aa20d19085d2fd621732",
+      "explorer": "https://signet.tachibtcscan.com/tx/08d423296a5655bfb1305309a6feb6f2f91473a59ee6aa20d19085d2fd621732",
+      "gasUsed": 0
     },
     {
-      "step": "buyer records feedback: job #3 completed",
-      "actor": "buyer 0xc66597bAC5bA5664A55bcE553277080cd344c763",
-      "tx": "979d580785525e2bc39cad67b937fbc321a11a25afc4cc7015583f5f9329b6a2",
-      "explorer": "https://signet.tachibtcscan.com/tx/979d580785525e2bc39cad67b937fbc321a11a25afc4cc7015583f5f9329b6a2",
+      "step": "buyer records feedback: job #1 completed",
+      "actor": "buyer 0xc452F0Cf0E71CA0453e7408F1cb32DaC5f4D2eBD",
+      "tx": "35f6b1cd1d46dff86f25db269a5bc9b4de1059cb5727c2318878c352b518c6c7",
+      "explorer": "https://signet.tachibtcscan.com/tx/35f6b1cd1d46dff86f25db269a5bc9b4de1059cb5727c2318878c352b518c6c7",
       "gasUsed": 170791
     },
     {
-      "step": "buyer records feedback: job #4 rejected",
-      "actor": "buyer 0xc66597bAC5bA5664A55bcE553277080cd344c763",
-      "tx": "8ade6ca64a6846776b30e948110c22199366e0810bc77342f3b6742e005e3a72",
-      "explorer": "https://signet.tachibtcscan.com/tx/8ade6ca64a6846776b30e948110c22199366e0810bc77342f3b6742e005e3a72",
+      "step": "buyer records feedback: job #2 rejected",
+      "actor": "buyer 0xc452F0Cf0E71CA0453e7408F1cb32DaC5f4D2eBD",
+      "tx": "60cd82e99874733a0beed15047b5fe0921e86ed9895f3a97104da6538f2b2dd6",
+      "explorer": "https://signet.tachibtcscan.com/tx/60cd82e99874733a0beed15047b5fe0921e86ed9895f3a97104da6538f2b2dd6",
       "gasUsed": 89348
     }
   ]
