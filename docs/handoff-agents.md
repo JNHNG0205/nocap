@@ -35,6 +35,9 @@ Everything is on branch `jm`, one commit per change, each citing TRD sections. D
   (from `JobFunded`) and `deliveryCid` (from `JobSubmitted`) come from logs, read at the same block.
 - **Logs are read in chunks:** 2,000-block windows scanned back from the head, halved when the provider refuses,
   stopping once the events are found. Usually one call, and no RPC with an unlimited range is needed.
+- **Load-balanced RPCs lag our own writes** (seen on publicnode Sepolia: `fund` simulated before its `approve` was
+  visible). The tools retry a write rejected on stale state, nonce or balance, and `readJob(ctx, id, until)`
+  rereads until the job shows the step the caller expects: `LAG.tries` (5) attempts, 1 s apart, then the real error.
 - **Addresses:** `loadAddresses(chainId)` from `@nocap/shared/addresses`. Never hard-code them.
   `config/addresses.*.json` are deleted.
 - **Job ids start at 1.** A's custom errors (`TooEarly`, `DeadlinePassed`, …) decode by name through viem.

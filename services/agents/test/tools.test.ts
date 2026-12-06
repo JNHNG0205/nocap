@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { claimRefund, confirmDelivery, deliver, generateEncryptionKeyPair, hireAgent, readJob } from '@nocap/agent-tools'
-import type { Hex } from 'viem'
+import { claimRefund, confirmDelivery, deliver, generateEncryptionKeyPair, hireAgent, LAG, readJob, type ToolContext } from '@nocap/agent-tools'
+import type { Account, Hex } from 'viem'
 import { JobState } from '@nocap/shared/escrow'
 import { setup, usd } from './setup.js'
 
 let env: Awaited<ReturnType<typeof setup>>
 before(async () => {
   env = await setup()
+  LAG.delayMs = 10 // genuine reverts below are retried LAG.tries times before they surface
 })
 after(() => env.anvil.stop())
 
@@ -79,14 +80,14 @@ test('deliver refuses a job that is not yours; confirm refuses a tampered blob',
   await assert.rejects(confirmDelivery({ ...env.ctx(buyer), ipfs }, { jobId, buyerSk: keys.secretKey }), /does not match ciphertextHash/)
 })
 
-test('readJob finds old events behind a provider that refuses ranges over 500 blocks', async () => {
+test('readJob finds old events behind a provider that refuses ranges over 100 blocks', async () => {
   const buyer = env.anvil.account(1)
   const seller = env.anvil.account(2)
   const keys = generateEncryptionKeyPair()
   await env.mint(buyer, usd(1))
   const { jobId } = await hireAgent(env.ctx(buyer), { seller: seller.address, request: 'old', agentContext, amount: usd(1), buyerEncPk: keys.publicKey })
   const d = await deliver(env.ctx(seller), { jobId, content: 'x' })
-  await env.anvil.testClient.mine({ blocks: 5000 })
+  await env.anvil.testClient.mine({ blocks: 300 }) // anvil_mine slows down sharply with size: 5,000 took ~97 s
 
   const ranges: bigint[] = []
   const real = env.client
@@ -96,7 +97,7 @@ test('readJob finds old events behind a provider that refuses ranges over 500 bl
       if (args.method === 'eth_getLogs') {
         const span = BigInt(args.params[0].toBlock) - BigInt(args.params[0].fromBlock) + 1n
         ranges.push(span)
-        if (span > 500n) throw new Error('block range too large')
+        if (span > 100n) throw new Error('block range too large')
       }
       return real.request(args as never)
     }) as typeof real.request,
@@ -104,10 +105,47 @@ test('readJob finds old events behind a provider that refuses ranges over 500 bl
   const job = await readJob({ client: capped, addresses: env.addresses }, jobId)
   assert.equal(job.buyerEncKey, keys.publicKey)
   assert.equal(job.deliveryCid, d.cid)
-  assert.deepEqual(ranges.slice(0, 3), [2000n, 1000n, 500n]) // halved until accepted
-  assert.ok(ranges.slice(2).every((r) => r <= 500n), `windows: ${ranges}`)
+  // 2000 → 1000 → 500 → 250 → 125 refused (the first ones clamped to the chain's start), 62 accepted,
+  // then several 62-block windows back to the job's events.
+  assert.ok(ranges.slice(0, 5).every((r) => r > 100n) && ranges[5] === 62n, `windows: ${ranges}`)
+  assert.ok(ranges.length > 6 && ranges.slice(5).every((r) => r <= 100n), `windows: ${ranges}`)
 
   // A deployBlock after the job's events is a configuration error, not a silent empty key.
   const head = await env.client.getBlockNumber()
   await assert.rejects(readJob({ client: real, addresses: { ...env.addresses, deployBlock: Number(head) } }, jobId), /events not found after block/)
+})
+
+test('tools wait out an RPC node that has not seen their last transaction yet', async () => {
+  // Load-balanced public RPCs (seen on Sepolia): the next `lag` reads go to a node one block behind.
+  let lag = 0
+  const real = env.client
+  const stale = () => lag > 0 && lag-- > 0
+  const behind = async () => (await real.getBlockNumber({ cacheTime: 0 })) - 1n
+  const client = {
+    ...real,
+    getBlockNumber: (async (a) => (stale() ? behind() : real.getBlockNumber(a))) as typeof real.getBlockNumber,
+    simulateContract: (async (a) => real.simulateContract(stale() ? { ...a, blockNumber: await behind() } : a)) as typeof real.simulateContract,
+  } as typeof real
+  const ctx = (a: Account): ToolContext => ({ ...env.ctx(a), client })
+  const buyer = env.anvil.account(3)
+  const seller = env.anvil.account(4)
+  const keys = generateEncryptionKeyPair()
+  await env.mint(buyer, usd(1))
+
+  lag = 2 // fund is simulated before the approve is visible: ERC20InsufficientAllowance
+  const { jobId } = await hireAgent(ctx(buyer), { seller: seller.address, request: 'r', agentContext, amount: usd(1), buyerEncPk: keys.publicKey })
+  assert.equal(lag, 0)
+  lag = 2 // the seller's node hasn't seen the job yet (state None)
+  await deliver(ctx(seller), { jobId, content: 'x' })
+  assert.equal(lag, 0)
+  lag = 2 // the buyer's node hasn't seen the delivery yet
+  assert.equal((await confirmDelivery(ctx(buyer), { jobId, buyerSk: keys.secretKey })).content, 'x')
+  assert.equal(lag, 0)
+  assert.equal((await readJob(env.ctx(buyer), jobId)).state, JobState.Completed)
+
+  // Bounded: a genuine revert is simulated LAG.tries times, then thrown.
+  let sims = 0
+  const counting = { ...real, simulateContract: ((a) => (sims++, real.simulateContract(a))) as typeof real.simulateContract } as typeof real
+  await assert.rejects(claimRefund({ ...env.ctx(buyer), client: counting }, { jobId }), /WrongState/)
+  assert.equal(sims, LAG.tries)
 })

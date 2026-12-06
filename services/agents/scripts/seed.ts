@@ -32,10 +32,12 @@ import {
   fetchDelivery,
   fsIpfs,
   generateEncryptionKeyPair,
+  isStaleRejection,
   pinataIpfs,
   postJobRequest,
   readJob,
   specHash as computeSpecHash,
+  untilFresh,
   type DisputeReveal,
   type ToolContext,
 } from '@nocap/agent-tools'
@@ -229,22 +231,23 @@ const requestFor = (seller: string, i: number) =>
       ? JSON.stringify({ count: 3 })
       : JSON.stringify({ text: `NoCap demo job ${i}` })
 
-async function send(id: string, write: Parameters<ReturnType<typeof walletFor>['writeContract']>[0]) {
-  const hash = await walletFor(id).writeContract(write)
+/** Sends again while a lagging RPC node rejects the write before broadcasting it (stale state, nonce or balance). */
+const write = (id: string, w: Record<string, unknown>) => untilFresh(() => walletFor(id).writeContract(w as never), undefined, isStaleRejection)
+
+async function send(id: string, w: Parameters<ReturnType<typeof walletFor>['writeContract']>[0]) {
+  const hash = await write(id, w)
   const r = await client.waitForTransactionReceipt({ hash })
-  if (r.status !== 'success') fail(`${id}: ${write.functionName} reverted (${hash})`)
+  if (r.status !== 'success') fail(`${id}: ${w.functionName} reverted (${hash})`)
 }
 
 /**
- * Sends one wallet's transactions back to back with nonces assigned here (pending count once, then +1),
- * without waiting for each receipt; then waits for all of them. Only used for wallets this script alone
- * sends from at that moment (buyers). Sellers keep viem's local nonce manager for concurrent deliveries.
+ * Sends one wallet's transactions back to back without waiting for each receipt; then waits for all of them.
+ * Nonces come from the account's nonce manager, which never goes below one it already used, so a lagging
+ * node's stale pending count can't reuse the approve's nonce.
  */
 async function sendBatch(id: string, writes: Record<string, unknown>[]): Promise<TransactionReceipt[]> {
-  const w = walletFor(id)
-  let nonce = await client.getTransactionCount({ address: acct(id).address, blockTag: 'pending' })
   const hashes: Hex[] = []
-  for (const write of writes) hashes.push(await w.writeContract({ ...write, nonce: nonce++ } as never))
+  for (const w of writes) hashes.push(await write(id, w))
   const receipts = await Promise.all(hashes.map((hash) => client.waitForTransactionReceipt({ hash })))
   const bad = receipts.find((r) => r.status !== 'success')
   if (bad) fail(`${id}: batch transaction reverted (${bad.transactionHash})`)
