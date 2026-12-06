@@ -11,13 +11,18 @@ const nowSec = () => Math.floor(Date.now() / 1000)
 /** Live countdown to a time-lock release time (unix seconds, read from the account's ledger). */
 export function Countdown({ releaseTime }: { releaseTime: number }) {
   const now = useSyncExternalStore(subscribe, nowSec, () => null)
-  if (now === null) return <span className="text-zinc-500">…</span>
+  if (now === null) return <span className="text-ink-2">counting…</span>
   const left = releaseTime - now
-  if (left <= 0) return <span className="text-emerald-700 dark:text-emerald-400">time-lock elapsed: EXECUTOR may approve</span>
+  if (left <= 0) return <span className="font-sans font-semibold text-ink">ready to approve</span>
   const d = Math.floor(left / 86400)
   const h = Math.floor((left % 86400) / 3600)
   const m = Math.floor((left % 3600) / 60)
   const s = left % 60
   const pad = (n: number) => String(n).padStart(2, '0')
-  return <span className="font-mono text-amber-700 dark:text-amber-400">{d > 0 ? `${d}d ` : ''}{pad(h)}:{pad(m)}:{pad(s)} left</span>
+  return (
+    <span className="font-mono tabular-nums">
+      {d > 0 ? `${d}d ` : ''}
+      {pad(h)}:{pad(m)}:{pad(s)} <span className="font-sans text-ink-2">left</span>
+    </span>
+  )
 }

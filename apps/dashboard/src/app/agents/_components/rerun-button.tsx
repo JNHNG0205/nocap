@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { IconCheck, IconCross } from '../../_components/icons'
 
 type Result = { match?: boolean; output?: string; error?: string }
 
@@ -20,17 +21,26 @@ export function RerunButton({ cid }: { cid: string }) {
   }
   return (
     <div className="mt-3">
-      <button onClick={go} disabled={state === 'running'} className="rounded bg-zinc-900 px-3 py-1 text-sm text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-black">
-        {state === 'running' ? 'Re-running from chain data… (can take minutes)' : 'Re-run the audit now'}
+      <button
+        onClick={go}
+        disabled={state === 'running'}
+        className="rounded-[3px] bg-ink px-3 py-1.5 text-sm font-medium text-paper hover:bg-ink/85 disabled:cursor-wait disabled:bg-ink-2"
+      >
+        {state === 'running' ? 'Re-running from chain data… (can take minutes)' : 'Re-run the audit on this server'}
       </button>
       {r && (
-        <div className="mt-2 text-sm" role="status">
+        <div className="mt-3 text-sm" role="status">
           {r.error ? (
-            <p className="text-red-600">Re-run failed: {r.error}</p>
+            <p className="flex items-start gap-1.5 text-stamp">
+              <IconCross className="mt-0.5" /> Re-run failed: {r.error}
+            </p>
           ) : (
-            <p className={r.match ? 'font-semibold text-green-700' : 'font-semibold text-red-600'}>{r.match ? 'MATCH: the statement reproduces byte for byte' : 'No match'}</p>
+            <p className={`flex items-start gap-1.5 font-semibold ${r.match ? 'text-ink' : 'text-stamp'}`}>
+              {r.match ? <IconCheck className="mt-0.5" /> : <IconCross className="mt-0.5" />}
+              {r.match ? 'MATCH: the statement reproduces byte for byte' : 'MISMATCH: the re-run produced a different statement'}
+            </p>
           )}
-          {r.output && <pre className="mt-1 overflow-x-auto rounded bg-zinc-100 p-3 text-xs dark:bg-zinc-900">{r.output}</pre>}
+          {r.output && <pre className="mt-2 max-h-72 overflow-auto rounded-[2px] bg-counter p-3 font-mono text-xs leading-5">{r.output}</pre>}
         </div>
       )}
     </div>

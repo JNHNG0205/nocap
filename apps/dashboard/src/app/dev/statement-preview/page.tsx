@@ -2,7 +2,8 @@ import { notFound } from 'next/navigation'
 import { isAddress } from 'viem'
 import type { Statement } from '@nocap/shared/statement'
 import { hashJson, matchingHubList, verifyStatement, type HubList } from '@/lib/statement'
-import { StatementView } from '../../agents/_components/statement-view'
+import { AuditInputs, Receipt, Reputation } from '../../agents/_components/statement-view'
+import { Grid } from '../../_components/receipt-layout'
 import { VerifyPanel } from '../../agents/_components/verify-panel'
 import fixture from '../../../../test/fixtures/prd7-statement.json'
 
@@ -14,15 +15,17 @@ export default async function StatementPreview() {
   const hubList = matchingHubList(s, fixture.hubList as HubList)
   const auditor = process.env.NOCAP_AUDITOR_ADDRESS
   return (
-    <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
-      <div role="alert" className="rounded-lg border-2 border-red-500 bg-red-50 p-4 text-sm text-red-900">
-        <p className="font-semibold">TEST FIXTURE: NOT REAL DATA. Dev-only preview.</p>
+    <>
+      <div role="alert" className="rounded-[3px] border-2 border-stamp bg-paper p-4 text-sm">
+        <p className="font-semibold text-stamp">TEST FIXTURE: NOT REAL DATA. Dev-only preview.</p>
         <p className="mt-1">{fixture._note}</p>
         <p className="mt-1">Addresses and tx hashes are synthetic, so nothing links to an explorer. The signature check is expected to fail against the real auditor address.</p>
       </div>
-      <h1 className="mt-6 text-2xl font-semibold">Statement preview (fixture)</h1>
-      <div className="mt-4 grid gap-6">
-        <StatementView s={s} hubList={hubList} explorer={null} />
+      <h1 className="mt-6 text-3xl font-semibold tracking-tight">Statement preview (fixture)</h1>
+      <Grid
+        receipt={<Receipt s={s} hubList={hubList} explorer={null} />}
+        side={<>
+        <Reputation s={s} hubList={hubList} explorer={null} />
         <VerifyPanel
           s={s}
           v={await verifyStatement(s)}
@@ -32,7 +35,9 @@ export default async function StatementPreview() {
           hubListMatches={hubList !== null}
           seedListMatches={hashJson(fixture.seedList) === s.seedListHash}
         />
-      </div>
-    </main>
+        <AuditInputs s={s} hubList={hubList} explorer={null} />
+        </>}
+      />
+    </>
   )
 }

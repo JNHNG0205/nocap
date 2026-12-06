@@ -3,8 +3,8 @@ import { sepolia } from 'viem/chains'
 import { AGENT_TEXT_KEYS, AUDIT_TEXT_KEYS, parseAgentContext, type AgentContext } from '@nocap/shared/ens/keys'
 import { readTextRecords } from '@nocap/shared/ens/text'
 
-// Agent names to list (TRD 11). Nothing is hard-coded: set NOCAP_AGENT_NAMES to a comma-separated
-// list of ENS names, e.g. "weatherbot.nocap.eth,buyer1.nocap.eth". Every field below is read live from ENS.
+// Agent names to list (TRD 11): NOCAP_AGENT_NAMES, a comma-separated list of ENS names. Unset, it lists the two
+// demo sellers registered under nocap.eth. Only the names are a default; every field below is read live from ENS.
 const client = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL) })
 
 export type Agent = {
@@ -19,8 +19,10 @@ export type Agent = {
   error?: string
 }
 
+const DEFAULT_NAMES = 'weatherbot.nocap.eth,newsbot.nocap.eth'
+
 export const configuredNames = () =>
-  (process.env.NOCAP_AGENT_NAMES ?? '').split(',').map((n) => n.trim()).filter(Boolean)
+  (process.env.NOCAP_AGENT_NAMES ?? DEFAULT_NAMES).split(',').map((n) => n.trim()).filter(Boolean)
 
 const KEYS = [...Object.values(AGENT_TEXT_KEYS), ...Object.values(AUDIT_TEXT_KEYS)]
 

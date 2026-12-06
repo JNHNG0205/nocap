@@ -1,9 +1,12 @@
-// The revenue statement (TRD 6.6, 6.7, 11): lines expandable to the buyers behind them, evidence paths for
-// linked buyers, the reputation view (TRD 8) and the hub list the audit used (TRD 6.3). Renders only what
+// The revenue statement as a till receipt (TRD 6.6, 6.7, 11): claimed sales grouped by verdict, self-paid and
+// swapped printed VOID, refunds as returns, the bottom line REAL. Every line opens to its buyers; a linked buyer
+// opens to its evidence path. Also the reputation view (TRD 8) and the audit inputs (TRD 6.3). Renders only what
 // the statement holds; nothing is computed here except grouping.
 import type { Statement, StatementBuyer } from '@nocap/shared/statement'
 import { statementLines, type Hub, type HubList, type Line } from '@/lib/statement'
-import { Addr, Badge, HubBadge, Tx, money, type AddrTags, type Explorer } from './bits'
+import { IconArrow, IconChevron } from '../../_components/icons'
+import { GapBars, Leader, Panel, Slip, Tag } from '../../_components/receipt'
+import { Addr, HubBadge, Tx, money, type AddrTags, type Explorer } from './bits'
 
 const RULES: Record<number, string> = {
   1: 'funding path from the seller group',
@@ -19,118 +22,191 @@ export function tagsFor(s: Statement, hubList: HubList | null): AddrTags {
   return { roles, hubs: hubList ? new Map(hubList.hubs.map((h) => [h.address.toLowerCase(), h])) : undefined }
 }
 
-export function StatementView({ s, hubList, explorer }: { s: Statement; hubList: HubList | null; explorer: Explorer }) {
+/** How each verdict prints on the slip. VOID and returns are the only red on the page. */
+const PRINT: Record<Line['key'], { mark?: 'VOID' | 'RETURN'; label: string; note: string }> = {
+  claimed: { label: 'Claimed sales', note: 'every funded escrow job' },
+  refunded: { mark: 'RETURN', label: 'Refunded', note: 'rejected or refunded to the buyer' },
+  pending: { label: 'Pending', note: 'funded, not settled yet' },
+  selfPaid: { mark: 'VOID', label: 'Self-paid', note: 'buyer funded from the seller group (TRD 6.5 rule 1)' },
+  swapped: { mark: 'VOID', label: 'Swapped', note: 'tight payment loop with the seller group (TRD 6.5 rule 2)' },
+  unverified: { label: 'Unverified', note: 'unknown buyers, plus anything over the per-buyer cap or net inflow' },
+  real: { label: 'Real', note: 'completed jobs from independent buyers, after the per-buyer cap' },
+}
+
+/** The receipt column. `source` is the audit-link line printed in the slip's header. */
+export function Receipt({ s, hubList, explorer, source }: { s: Statement; hubList: HubList | null; explorer: Explorer; source?: React.ReactNode }) {
   const tags = tagsFor(s, hubList)
+  const lines = statementLines(s)
+  const claimed = lines.find((l) => l.key === 'claimed')!
+  const real = lines.find((l) => l.key === 'real')!
+  const verdicts = lines.filter((l) => l.key !== 'claimed' && l.key !== 'real')
   const capApplies = s.independentBuyers >= Number(s.config.capMinBuyers)
   return (
-    <div className="grid gap-6">
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Headline k="Real revenue" v={money(s.totals.real)} sub={`of ${money(s.totals.claimed)} claimed`} />
-        <Headline k="Independent buyers" v={String(s.independentBuyers)} sub={capApplies ? `per-buyer cap ${s.config.buyerCap} applied` : `fewer than ${s.config.capMinBuyers}: no per-buyer cap applied`} />
-        <Headline k="Net inflow" v={money(s.netInflow)} sub="into the seller group from outside it; real can't exceed it" />
+    <Slip print>
+      <header className="text-center">
+        <p className="text-base font-semibold tracking-wide">{s.ensName ?? 'Revenue statement'}</p>
+        <p className="mt-1 text-xs text-ink-2">
+          Revenue statement · chain {s.chainId} · blocks <span className="font-mono">{s.period.fromBlock}–{s.period.toBlock}</span>
+        </p>
+        <p className="mt-0.5 text-xs text-ink-2">
+          Seller <Addr a={s.seller} explorer={explorer} />
+        </p>
+        {source && <div className="mt-0.5 text-xs text-ink-2">{source}</div>}
+      </header>
+
+      <div className="rule-dash mt-4 pt-3">
+        <LineRow line={claimed} explorer={explorer} tags={tags} strong />
       </div>
-      <p className="text-sm text-zinc-500">
-        Seller <Addr a={s.seller} explorer={explorer} tags={tags} />
-        {s.ensName && <> (<span className="font-mono">{s.ensName}</span>)</>} · chain {s.chainId} · blocks {s.period.fromBlock}–{s.period.toBlock} · auditor{' '}
-        <code>{s.auditorVersion}</code>
-        {s.declaredAccounts && (
-          <>
-            {' '}· ENSIP-28 accounts in the seller group:{' '}
-            {s.declaredAccounts.map((a) => <Addr key={a} a={a} explorer={explorer} tags={tags} />)}
-          </>
-        )}
-      </p>
+      <p className="mt-3 mb-1 text-xs text-ink-2">Of which, by verdict:</p>
+      <div className="grid">
+        {verdicts.map((l) => (
+          <LineRow key={l.key} line={l} explorer={explorer} tags={tags} />
+        ))}
+      </div>
 
-      <section>
-        <h3 className="font-semibold">Statement lines</h3>
-        <p className="text-sm text-zinc-500">Open a line to see the buyers behind it; open a buyer for its jobs and, if linked, the evidence path.</p>
-        <div className="mt-2 divide-y divide-zinc-200 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-          {statementLines(s).map((l) => <LineRow key={l.key} line={l} explorer={explorer} tags={tags} />)}
+      <div className="rule-double mt-4 pt-3">
+        <LineRow line={real} explorer={explorer} tags={tags} total />
+      </div>
+
+      <div className="mt-4 grid grid-cols-[4rem_1fr] items-center gap-x-3 text-xs text-ink-2">
+        <div className="grid gap-1.5 leading-[10px]">
+          <span>Claimed</span>
+          <span>Real</span>
         </div>
-      </section>
+        <GapBars claimed={s.totals.claimed} real={s.totals.real} max={s.totals.claimed} />
+      </div>
 
-      <Reputation s={s} explorer={explorer} tags={tags} />
-      <AuditInputs s={s} hubList={hubList} explorer={explorer} />
-    </div>
+      <div className="rule-dash mt-5 grid gap-1 pt-3 text-sm">
+        <Leader label="Independent buyers" value={s.independentBuyers} />
+        <p className="text-xs text-ink-2">
+          {capApplies ? `Per-buyer cap of ${s.config.buyerCap} applied.` : `Fewer than ${s.config.capMinBuyers}, so no per-buyer cap applied.`}
+        </p>
+        <Leader className="mt-1" label="Net inflow" value={money(s.netInflow)} />
+        <p className="text-xs text-ink-2">Into the seller group from outside it. Real revenue can&apos;t exceed it.</p>
+      </div>
+
+      {s.declaredAccounts && s.declaredAccounts.length > 0 && (
+        <div className="mt-3 text-xs text-ink-2">
+          ENSIP-28 accounts in the seller group:{' '}
+          <span className="inline-flex flex-wrap gap-x-2">
+            {s.declaredAccounts.map((a) => (
+              <Addr key={a} a={a} explorer={explorer} />
+            ))}
+          </span>
+        </div>
+      )}
+
+      <footer className="rule-dash mt-5 pt-3 text-center text-xs text-ink-2">
+        <p>
+          Auditor <code className="break-all">{s.auditorVersion}</code>
+        </p>
+        <p className="mt-0.5 break-all font-mono" title={s.statementHash}>
+          {s.statementHash}
+        </p>
+      </footer>
+    </Slip>
   )
 }
 
-function Headline({ k, v, sub }: { k: string; v: string; sub: string }) {
+function LineRow({ line, explorer, tags, strong, total }: { line: Line; explorer: Explorer; tags: AddrTags; strong?: boolean; total?: boolean }) {
+  const p = PRINT[line.key]
+  const red = p.mark !== undefined
+  const n = line.buyers.length
   return (
-    <div className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <div className="text-sm text-zinc-500">{k}</div>
-      <div className="text-2xl font-semibold">{v}</div>
-      <div className="text-xs text-zinc-500">{sub}</div>
-    </div>
-  )
-}
-
-function LineRow({ line, explorer, tags }: { line: Line; explorer: Explorer; tags: AddrTags }) {
-  const strong = line.key === 'real' || line.key === 'claimed'
-  return (
-    <details className="group px-4 py-2">
-      <summary className="flex cursor-pointer items-baseline gap-3">
-        <span className={`w-28 ${strong ? 'font-semibold' : ''}`}>{line.title}</span>
-        <span className={`w-24 text-right tabular-nums ${strong ? 'font-semibold' : ''}`}>{money(line.amount)}</span>
-        <span className="text-xs text-zinc-500">
-          {line.buyers.length} buyer{line.buyers.length === 1 ? '' : 's'} · {line.rule}
+    <details className="group">
+      <summary className="rounded-[2px] py-1.5 hover:bg-counter/60">
+        <span className={`leader ${total ? '[grid-template-columns:minmax(0,auto)_minmax(1rem,1fr)_auto]' : ''}`}>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <IconChevron className="chev size-3.5 text-ink-2" />
+            {p.mark && <span className="stamp">{p.mark}</span>}
+            <span className={`${total ? 'text-sm font-semibold tracking-wide' : strong ? 'font-semibold' : ''} ${red ? 'text-stamp' : ''}`}>{total ? 'REAL' : p.label}</span>
+          </span>
+          <span className="dots" aria-hidden />
+          <span className={`fig ${total ? 'text-6xl font-semibold tracking-tight' : strong ? 'font-semibold' : ''} ${red ? 'text-stamp' : ''}`}>{money(line.amount)}</span>
+        </span>
+        <span className="block pl-5 text-xs text-ink-2">
+          {p.note} · {n} buyer{n === 1 ? '' : 's'}
         </span>
       </summary>
-      <div className="mt-2 grid gap-1 pl-4 text-sm">
-        {line.buyers.length === 0 && !line.unattributed && <p className="text-zinc-500">No buyers on this line.</p>}
-        {line.buyers.map((x) => <BuyerRow key={x.buyer.address} b={x.buyer} amount={x.amount} note={x.note} explorer={explorer} tags={tags} />)}
+      <div className="mb-3 ml-5 mt-1 grid gap-1 border-l border-rule pl-3 text-sm">
+        {n === 0 && !line.unattributed && <p className="text-ink-2">No buyers on this line.</p>}
+        {line.buyers.map((x) => (
+          <BuyerRow key={x.buyer.address} b={x.buyer} amount={x.amount} note={x.note} explorer={explorer} tags={tags} />
+        ))}
         {line.unattributed && (
-          <p>
-            <span className="tabular-nums">{money(line.unattributed.amount)}</span> <span className="text-zinc-500">{line.unattributed.note}</span>
-          </p>
+          <div className="leader">
+            <span className="text-xs text-ink-2">{line.unattributed.note}</span>
+            <span className="dots" aria-hidden />
+            <span className="fig">{money(line.unattributed.amount)}</span>
+          </div>
         )}
       </div>
     </details>
   )
 }
 
-function LabelBadge({ b }: { b: StatementBuyer }) {
-  const tone = b.label === 'linked' ? 'red' : b.label === 'independent' ? 'green' : 'zinc'
+function LabelTag({ b }: { b: StatementBuyer }) {
   return (
-    <Badge tone={tone} title={`TRD 6.5 rule ${b.rule}: ${RULES[b.rule]}`}>
+    <Tag tone={b.label === 'linked' ? 'stamp' : b.label === 'independent' ? 'ink' : 'muted'} title={`TRD 6.5 rule ${b.rule}: ${RULES[b.rule]}`}>
       {b.label}
       {b.linkType ? ` (${b.linkType})` : ''} · rule {b.rule}
-    </Badge>
+    </Tag>
   )
 }
 
 function BuyerRow({ b, amount, note, explorer, tags }: { b: StatementBuyer; amount: number; note?: string; explorer: Explorer; tags: AddrTags }) {
   return (
-    <details className="rounded border border-zinc-100 px-2 py-1 dark:border-zinc-900">
-      <summary className="flex cursor-pointer flex-wrap items-center gap-2">
-        <span className="w-20 text-right tabular-nums">{money(amount)}</span>
-        <Addr a={b.address} explorer={explorer} tags={{ hubs: tags.hubs }} />
-        <LabelBadge b={b} />
-        {b.unconfirmed && <Badge tone="amber" title="Completed after the seller requested evaluation and the delivery passed. Never changes the label (PRD 7 scenarios 6, 7).">never confirmed {b.unconfirmed} job{b.unconfirmed === 1 ? '' : 's'}</Badge>}
-        {note && <span className="text-xs text-zinc-500">{note}</span>}
+    <details className="group/b">
+      <summary className="rounded-[2px] py-1 hover:bg-counter/60">
+        <span className="grid grid-cols-[minmax(0,1fr)_var(--fig)] items-baseline gap-x-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-1">
+            <IconChevron className="chev size-3 text-ink-2" />
+            <Addr a={b.address} explorer={explorer} tags={{ hubs: tags.hubs }} />
+            <LabelTag b={b} />
+            {b.unconfirmed ? (
+              <Tag tone="muted" title="Completed after the seller requested evaluation and the delivery passed. Never changes the label (PRD 7 scenarios 6, 7).">
+                never confirmed {b.unconfirmed} job{b.unconfirmed === 1 ? '' : 's'}
+              </Tag>
+            ) : null}
+          </span>
+          <span className="fig text-sm">{money(amount)}</span>
+        </span>
+        {note && <span className="block pl-4 text-xs text-ink-2">{note}</span>}
       </summary>
-      <div className="mt-2 grid gap-3 pb-2 pl-4">
-        <p className="text-xs text-zinc-500">
+      <div className="mb-2 ml-4 mt-1 grid gap-3 text-xs">
+        <p className="text-ink-2">
           TRD 6.5 rule {b.rule}: {RULES[b.rule]}. Completed {money(b.amount)}
           {b.counted !== undefined && <>, counted as real {money(b.counted)}</>}.
         </p>
         {b.label === 'linked' && <Evidence b={b} explorer={explorer} tags={tags} />}
-        <table className="text-xs">
-          <thead className="text-left text-zinc-500">
-            <tr><th className="pr-4 font-normal">Job</th><th className="pr-4 font-normal">State</th><th className="pr-4 font-normal">Amount</th><th className="pr-4 font-normal">Fund tx</th><th className="font-normal">Settle tx</th></tr>
-          </thead>
-          <tbody>
-            {b.jobs.map((j) => (
-              <tr key={j.jobId}>
-                <td className="pr-4">#{j.jobId}</td>
-                <td className="pr-4">{j.state}</td>
-                <td className="pr-4 tabular-nums">{money(j.amount)}</td>
-                <td className="pr-4"><Tx h={j.fundTx} explorer={explorer} /></td>
-                <td><Tx h={j.settleTx} explorer={explorer} /></td>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[22rem] whitespace-nowrap">
+            <thead className="text-left text-ink-2">
+              <tr>
+                <th className="py-0.5 pr-3 font-normal">Job</th>
+                <th className="pr-3 font-normal">State</th>
+                <th className="pr-3 text-right font-normal">Amount</th>
+                <th className="pr-3 font-normal">Fund tx</th>
+                <th className="font-normal">Settle tx</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {b.jobs.map((j) => (
+                <tr key={j.jobId} className="border-t border-rule/60">
+                  <td className="py-0.5 pr-3 font-mono">#{j.jobId}</td>
+                  <td className={`pr-3 ${j.state === 'Rejected' || j.state === 'Refunded' ? 'text-stamp' : ''}`}>{j.state}</td>
+                  <td className="fig pr-3">{money(j.amount)}</td>
+                  <td className="pr-3">
+                    <Tx h={j.fundTx} explorer={explorer} />
+                  </td>
+                  <td>
+                    <Tx h={j.settleTx} explorer={explorer} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </details>
   )
@@ -138,16 +214,23 @@ function BuyerRow({ b, amount, note, explorer, tags }: { b: StatementBuyer; amou
 
 /** TRD 11 evidence path view: the stored transfers that prove the link (invariant 4). */
 function Evidence({ b, explorer, tags }: { b: StatementBuyer; explorer: Explorer; tags: AddrTags }) {
-  if (b.evidence.length === 0) return <p className="text-xs text-red-600">Linked without an evidence path: this statement breaks invariant 4.</p>
+  if (b.evidence.length === 0) return <p className="text-stamp">Linked without an evidence path: this statement breaks invariant 4.</p>
   return (
     <div>
-      <div className="text-xs font-semibold">Evidence path ({b.evidence.length} hop{b.evidence.length === 1 ? '' : 's'})</div>
-      <ol className="mt-1 grid list-decimal gap-1 pl-5 text-xs">
+      <p className="font-semibold">
+        Evidence path, {b.evidence.length} hop{b.evidence.length === 1 ? '' : 's'}
+      </p>
+      <ol className="mt-1 grid gap-1.5">
         {b.evidence.map((h, i) => (
-          <li key={`${h.tx}-${i}`}>
+          <li key={`${h.tx}-${i}`} className="grid grid-cols-[1.25rem_1fr] gap-1">
+            <span className="font-mono text-ink-2">{i + 1}.</span>
             <span className="inline-flex flex-wrap items-center gap-1">
-              <Addr a={h.from} explorer={explorer} tags={tags} /> → <Addr a={h.to} explorer={explorer} tags={tags} /> · <Tx h={h.tx} explorer={explorer} />
-              {h.jobId !== undefined && <span className="text-zinc-500">(escrow job #{h.jobId})</span>}
+              <Addr a={h.from} explorer={explorer} tags={tags} />
+              <IconArrow className="size-3.5 text-ink-2" label="to" />
+              <Addr a={h.to} explorer={explorer} tags={tags} />
+              <span className="text-ink-2">in</span>
+              <Tx h={h.tx} explorer={explorer} />
+              {h.jobId !== undefined && <span className="text-ink-2">(escrow job #{h.jobId})</span>}
             </span>
           </li>
         ))}
@@ -156,82 +239,109 @@ function Evidence({ b, explorer, tags }: { b: StatementBuyer; explorer: Explorer
   )
 }
 
-function Reputation({ s, explorer, tags }: { s: Statement; explorer: Explorer; tags: AddrTags }) {
+export function Reputation({ s, hubList, explorer }: { s: Statement; hubList: HubList | null; explorer: Explorer }) {
+  const tags = tagsFor(s, hubList)
   const r = s.reputation
   const pct = (v: number | null) => (v === null ? 'n/a' : `${v}%`)
+  const completed = r.entries.filter((e) => e.outcome === 'completed').length
   return (
-    <section>
-      <h3 className="font-semibold">Reputation (TRD 8)</h3>
-      <p className="text-sm text-zinc-500">
-        ERC-8004 feedback counted only when its client paid that settled job. Raw: every entry weighs the same. Weighted: by buyer label ({Object.entries((s.config.feedbackWeights ?? {}) as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(', ')}), then the per-buyer cap.
-        {r.agentIds.length > 0 && <> Agent IDs: {r.agentIds.join(', ')}.</>} Ignored feedback: {r.ignored}.
-      </p>
-      <div className="mt-2 grid gap-4 sm:grid-cols-2">
-        <Headline k="Raw outcome score" v={pct(r.rawScore)} sub={`${r.entries.filter((e) => e.outcome === 'completed').length} of ${r.entries.length} entries completed`} />
-        <Headline k="Weighted score" v={pct(r.weightedScore)} sub="what NoCap displays as reputation" />
+    <Panel
+      title="Reputation"
+      note={
+        <>
+          ERC-8004 feedback counts only when its client paid that settled job (TRD 8). Raw: every entry weighs the same. Weighted: by buyer label (
+          {Object.entries((s.config.feedbackWeights ?? {}) as Record<string, number>)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(', ')}
+          ), then the per-buyer cap.
+          {r.agentIds.length > 0 && <> Agent IDs: {r.agentIds.join(', ')}.</>}
+        </>
+      }
+    >
+      <div className="grid gap-1 text-sm">
+        <Leader label={<span className="font-semibold">Weighted score, shown as reputation</span>} value={pct(r.weightedScore)} valueClass="text-base font-semibold" />
+        <Leader label="Raw outcome score" value={pct(r.rawScore)} />
+        <Leader label="Entries completed" value={`${completed} of ${r.entries.length}`} />
+        <Leader label="Ignored feedback" value={r.ignored} />
       </div>
       {r.entries.length === 0 ? (
-        <p className="mt-2 text-sm text-zinc-500">No counted feedback entries.</p>
+        <p className="mt-3 text-sm text-ink-2">No counted feedback entries yet.</p>
       ) : (
-        <details className="mt-2 text-sm">
-          <summary className="cursor-pointer">{r.entries.length} feedback entries</summary>
-          <table className="mt-2 w-full text-xs">
-            <thead className="text-left text-zinc-500">
-              <tr><th className="font-normal">Job</th><th className="font-normal">Client</th><th className="font-normal">Outcome</th><th className="font-normal">Label</th><th className="font-normal">Weight</th><th className="font-normal">Feedback tx</th></tr>
-            </thead>
-            <tbody>
-              {r.entries.map((e) => (
-                <tr key={e.jobId} className={e.overrideTx ? 'bg-amber-50 dark:bg-amber-950' : ''}>
-                  <td>#{e.jobId}</td>
-                  <td><Addr a={e.client} explorer={explorer} tags={{ hubs: tags.hubs }} /></td>
-                  <td>
-                    {e.outcome}
-                    {e.overrideTx && (
-                      <span className="ml-1">
-                        <Badge tone="amber" title="A governance verdict override replaced the escrow outcome. Funds never move (TRD 3.6).">governance override</Badge> <Tx h={e.overrideTx} explorer={explorer} />
-                      </span>
-                    )}
-                  </td>
-                  <td>{e.label}</td>
-                  <td>{e.weight}</td>
-                  <td><Tx h={e.tx} explorer={explorer} /></td>
+        <details className="mt-3 text-sm">
+          <summary className="inline-flex items-center gap-1 text-ink-2 hover:text-ink">
+            <IconChevron className="chev size-3.5" /> {r.entries.length} feedback entries
+          </summary>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[30rem] text-xs">
+              <thead className="text-left text-ink-2">
+                <tr>
+                  <th className="py-1 pr-3 font-normal">Job</th>
+                  <th className="pr-3 font-normal">Client</th>
+                  <th className="pr-3 font-normal">Outcome</th>
+                  <th className="pr-3 font-normal">Label</th>
+                  <th className="pr-3 text-right font-normal">Weight</th>
+                  <th className="font-normal">Feedback tx</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {r.entries.map((e) => (
+                  <tr key={e.jobId} className={`border-t border-rule/60 align-top ${e.overrideTx ? 'bg-tint' : ''}`}>
+                    <td className="py-1 pr-3 font-mono">#{e.jobId}</td>
+                    <td className="pr-3">
+                      <Addr a={e.client} explorer={explorer} tags={{ hubs: tags.hubs }} />
+                    </td>
+                    <td className="pr-3">
+                      {e.outcome}
+                      {e.overrideTx && (
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                          <Tag title="A governance verdict override replaced the escrow outcome. Funds never move (TRD 3.6).">governance override</Tag>
+                          <Tx h={e.overrideTx} explorer={explorer} />
+                        </span>
+                      )}
+                    </td>
+                    <td className="pr-3">{e.label}</td>
+                    <td className="fig pr-3">{e.weight}</td>
+                    <td>
+                      <Tx h={e.tx} explorer={explorer} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </details>
       )}
-    </section>
+    </Panel>
   )
 }
 
 /** The config and hub list the audit ran with (TRD 6.3, 6.5, 12.3): published with every statement. */
-function AuditInputs({ s, hubList, explorer }: { s: Statement; hubList: HubList | null; explorer: Explorer }) {
+export function AuditInputs({ s, hubList, explorer }: { s: Statement; hubList: HubList | null; explorer: Explorer }) {
   return (
-    <section className="grid gap-3">
-      <h3 className="font-semibold">Audit inputs</h3>
-      <div className="text-sm">
-        <div className="text-zinc-500">Thresholds (config)</div>
-        <code className="block break-all text-xs">{JSON.stringify(s.config)}</code>
-      </div>
-      <div className="text-sm">
-        <div className="text-zinc-500">
-          Hub list <code className="text-xs">{s.hubListHash}</code>
+    <Panel title="Audit inputs" note="The thresholds and hub list this audit ran with, published inside the statement.">
+      <div className="grid gap-4 text-sm">
+        <div>
+          <p className="text-ink-2">Thresholds (config)</p>
+          <code className="mt-1 block break-all rounded-[2px] bg-counter/70 p-2 text-xs leading-5">{JSON.stringify(s.config)}</code>
         </div>
-        {hubList ? (
-          <ul className="mt-1 grid gap-1">
-            {hubList.hubs.map((h: Hub) => (
-              <li key={h.address} className="flex flex-wrap items-center gap-2">
-                <Addr a={h.address} explorer={explorer} />
-                <HubBadge hub={h} />
-                <span className="text-xs text-zinc-500">{h.name}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-zinc-500">The hub list in this build doesn&apos;t hash to the statement&apos;s hubListHash, so hub types aren&apos;t shown.</p>
-        )}
+        <div>
+          <p className="text-ink-2">Hub list</p>
+          <code className="block break-all text-xs">{s.hubListHash}</code>
+          {hubList ? (
+            <ul className="mt-2 grid gap-1.5">
+              {hubList.hubs.map((h: Hub) => (
+                <li key={h.address} className="flex flex-wrap items-center gap-1.5">
+                  <Addr a={h.address} explorer={explorer} />
+                  <HubBadge hub={h} />
+                  <span className="text-xs text-ink-2">{h.name}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-ink-2">The hub list in this build doesn&apos;t hash to the statement&apos;s hubListHash, so hub types aren&apos;t shown.</p>
+          )}
+        </div>
       </div>
-    </section>
+    </Panel>
   )
 }

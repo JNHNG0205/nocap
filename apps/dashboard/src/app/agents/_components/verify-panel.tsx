@@ -6,6 +6,7 @@ import type { Verification } from '@/lib/statement'
 import { Check } from './bits'
 import { CopyButton } from './copy-button'
 import { RerunButton } from './rerun-button'
+import { Panel } from '../../_components/receipt'
 
 export type Source = { cid: string; url: string; cidMatches: boolean | null }
 export type EnsCheck = { name: string; address: Address | null; realCustomers: string | null; auditedProfit: string | null }
@@ -34,23 +35,20 @@ export function VerifyPanel({
     'pnpm --filter @nocap/auditor rerun "$PWD/statement.json"',
   ].join('\n')
   return (
-    <section className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <h3 className="font-semibold">Verification</h3>
-      <p className="text-sm text-zinc-500">Checked by this dashboard&apos;s server when the page loaded.</p>
-      <ul className="mt-3 grid gap-2 text-sm">
+    <Panel title="Verification" note="Checked by this dashboard's server when the page loaded.">
+      <ul className="grid gap-2.5 text-sm">
         {source && (
           <Check ok={source.cidMatches}>
             File matches its CID <code className="text-xs">{source.cid}</code>
             {source.cidMatches === null && ' (not a sha2-256 CID: not checked)'}
             {source.cidMatches === false && ': the gateway served different bytes'}
             {' · '}
-            <a className="underline" href={source.url} target="_blank" rel="noreferrer">raw JSON</a>
+            <a className="lnk" href={source.url} target="_blank" rel="noreferrer">raw JSON</a>
           </Check>
         )}
         <Check ok={v.hashMatches}>
           statementHash recomputed as keccak256 of the canonical JSON (everything but statementHash, generatedAt, auditorSignature)
-          <div className="font-mono text-xs">published {s.statementHash}</div>
-          <div className="font-mono text-xs">recomputed {v.recomputedHash}</div>
+          <div className="mt-1 grid grid-cols-[5.5rem_1fr] gap-x-2 text-xs"><span className="text-ink-2">published</span><code className="break-all">{s.statementHash}</code><span className="text-ink-2">recomputed</span><code className="break-all">{v.recomputedHash}</code></div>
         </Check>
         <Check ok={v.signer ? (expectedAuditor ? v.signer.toLowerCase() === expectedAuditor.toLowerCase() : null) : false}>
           {v.signer ? (
@@ -82,23 +80,23 @@ export function VerifyPanel({
         <Check ok={seedListMatches}>The seed list this page has hashes to the statement&apos;s seedListHash</Check>
       </ul>
 
-      <div className="mt-4">
-        <div className="flex items-center gap-2">
-          <h4 className="text-sm font-semibold">Re-run the audit</h4>
+      <div className="rule-dash mt-5 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Re-run the audit yourself</h3>
           <CopyButton text={command} />
         </div>
-        <p className="mt-1 text-sm text-zinc-500">
+        <p className="mt-1 text-sm text-ink-2">
           The auditor rebuilds the statement from chain data up to block {s.period.toBlock} and prints MATCH or MISMATCH, plus the signer (TRD 6.8). The button runs it on this
-          server (which holds the Etherscan key); you can also run it yourself from a clone of the repo with <code>ETHERSCAN_API_KEY</code> in <code>services/auditor/.env</code>:
+          server, which holds the Etherscan key. To run it yourself, clone the repo, put <code>ETHERSCAN_API_KEY</code> in <code>services/auditor/.env</code> and run from the repo root:
         </p>
+        <pre className="mt-2 overflow-x-auto rounded-[2px] bg-ink p-3 font-mono text-xs leading-5 text-paper">{command}</pre>
         {source && <RerunButton cid={source.cid} />}
-        <pre className="mt-2 overflow-x-auto rounded bg-zinc-100 p-3 text-xs dark:bg-zinc-900">{command}</pre>
         {commit?.[2] && (
-          <p className="mt-1 text-sm text-amber-700">
+          <p className="mt-2 text-sm font-medium">
             The auditor version is marked <code>-dirty</code>: it ran with uncommitted changes, so a clean checkout of {commit[1]} may not reproduce it.
           </p>
         )}
       </div>
-    </section>
+    </Panel>
   )
 }

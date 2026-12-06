@@ -1,20 +1,26 @@
 'use client'
 
 import { useState } from 'react'
+import { IconCheck, IconCopy } from '../../_components/icons'
 
 export function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
   return (
     <button
       type="button"
-      className="rounded border border-zinc-300 px-2 py-0.5 text-xs dark:border-zinc-700"
+      className="inline-flex items-center gap-1.5 rounded-[3px] border border-ink/60 bg-paper px-2.5 py-1 text-xs font-medium hover:bg-counter"
       onClick={async () => {
-        await navigator.clipboard.writeText(text)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
+        try {
+          await navigator.clipboard.writeText(text)
+          setState('copied')
+        } catch {
+          setState('failed')
+        }
+        setTimeout(() => setState('idle'), 1800)
       }}
     >
-      {copied ? 'Copied' : 'Copy command'}
+      {state === 'copied' ? <IconCheck className="size-3.5" /> : <IconCopy className="size-3.5" />}
+      <span aria-live="polite">{state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy blocked: select the text below' : 'Copy commands'}</span>
     </button>
   )
 }
