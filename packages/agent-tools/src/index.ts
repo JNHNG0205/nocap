@@ -3,9 +3,13 @@ import { openDelivery, sealDelivery, specHash as computeSpecHash, type JobRef } 
 import { escrowAbi, JobState } from '@nocap/shared/escrow'
 import type { Addresses } from '@nocap/shared/addresses'
 import {
+  BaseError,
+  ContractFunctionRevertedError,
   erc20Abi,
   getAbiItem,
+  InsufficientFundsError,
   keccak256,
+  NonceTooLowError,
   numberToHex,
   pad,
   parseEventLogs,
@@ -57,12 +61,43 @@ const SUBMITTED = toEventSelector(getAbiItem({ abi: escrowAbi, name: 'JobSubmitt
 /** eth_getLogs window. Many providers cap the block range; Tachi's cap is 2,000 too. Halved when refused. */
 export const LOG_WINDOW = 2000n
 
+/** How long untilFresh waits out a lagging RPC node: LAG.tries attempts, LAG.delayMs apart. */
+export const LAG = { tries: 5, delayMs: 1000 }
+
+/**
+ * Public RPCs are load-balanced, so the read after our own transaction can reach a node that hasn't seen it
+ * yet (seen on Sepolia: fund was simulated before its approve was visible, ERC20InsufficientAllowance).
+ * Runs fn again while it throws an error `retry` accepts or returns a result `ok` rejects, at most LAG.tries
+ * times; then throws the last error or returns the last result. A genuine failure still surfaces, a few
+ * seconds late.
+ */
+export async function untilFresh<T>(fn: () => Promise<T>, ok: (v: T) => boolean = () => true, retry: (e: unknown) => boolean = () => true): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      const v = await fn()
+      if (ok(v) || i >= LAG.tries) return v
+    } catch (e) {
+      if (i >= LAG.tries || !retry(e)) throw e
+    }
+    await new Promise((r) => setTimeout(r, LAG.delayMs))
+  }
+}
+
+/** What a lagging node rejects a write with before it is broadcast (stale state, nonce or balance): safe to send again. */
+export const isStaleRejection = (e: unknown) =>
+  e instanceof BaseError && !!e.walk((c) => c instanceof ContractFunctionRevertedError || c instanceof NonceTooLowError || c instanceof InsufficientFundsError)
+
 /**
  * A job's state from the escrow's jobs(id) getter, plus buyerEncKey and deliveryCid, which the escrow
  * keeps only in the JobFunded and JobSubmitted events (TRD 3.3, 3.4; A's handoff). Both reads are
  * pinned to one block so they agree. Job ids start at 1; an unknown id reads as state None.
+ * Read again (untilFresh) while it fails or `until` rejects the job, e.g. a step the caller just saw land.
  */
-export async function readJob(ctx: ReadCtx, jobId: bigint): Promise<Job> {
+export function readJob(ctx: ReadCtx, jobId: bigint, until?: (job: Job) => boolean): Promise<Job> {
+  return untilFresh(() => readJobOnce(ctx, jobId), until)
+}
+
+async function readJobOnce(ctx: ReadCtx, jobId: bigint): Promise<Job> {
   const blockNumber = await ctx.client.getBlockNumber({ cacheTime: 0 }) // viem caches it otherwise
   const t = await ctx.client.readContract({ address: ctx.addresses.escrow, abi: escrowAbi, functionName: 'jobs', args: [jobId], blockNumber })
   const [buyer, seller, evaluator, amount, specHash, ciphertextHash, expiry, confirmDeadline, evalDeadline, finalDeadline, state] = t
@@ -109,16 +144,18 @@ function jobRef(ctx: ToolContext, jobId: bigint): JobRef {
   return { chainId: ctx.addresses.chainId, escrow: ctx.addresses.escrow, jobId }
 }
 
-/** Simulate first (clear revert reasons), then send and require a successful receipt. */
+/** Simulate first (clear revert reasons), then send and require a successful receipt. Waits out a lagging node. */
 async function send(ctx: ToolContext, functionName: 'fund' | 'submit' | 'confirm' | 'requestEvaluation' | 'claimRefund', args: readonly unknown[]) {
-  const { request } = await ctx.client.simulateContract({
-    address: ctx.addresses.escrow,
-    abi: escrowAbi,
-    functionName,
-    args: args as never,
-    account: ctx.wallet.account,
-  })
-  const hash = await ctx.wallet.writeContract(request as never)
+  const hash = await untilFresh(async () => {
+    const { request } = await ctx.client.simulateContract({
+      address: ctx.addresses.escrow,
+      abi: escrowAbi,
+      functionName,
+      args: args as never,
+      account: ctx.wallet.account,
+    })
+    return ctx.wallet.writeContract(request as never)
+  }, undefined, isStaleRejection)
   const receipt = await ctx.client.waitForTransactionReceipt({ hash })
   if (receipt.status !== 'success') throw new Error(`${functionName} reverted: ${hash}`)
   return receipt
@@ -185,7 +222,7 @@ export async function postJobRequest(endpoint: string, jobId: bigint, request: s
  * ephPriv and nonce: they are the dispute reveal (TRD 4.2).
  */
 export async function deliver(ctx: ToolContext, input: { jobId: bigint; content: string }) {
-  const job = await readJob(ctx, input.jobId)
+  const job = await readJob(ctx, input.jobId, (j) => j.state === JobState.Funded)
   if (job.state !== JobState.Funded) throw new Error(`job ${input.jobId} is not Funded (state ${JobState[job.state]})`)
   if (job.seller.toLowerCase() !== ctx.wallet.account.address.toLowerCase()) throw new Error(`job ${input.jobId}: not the seller`)
   const enc = sealDelivery(input.content, job.buyerEncKey, jobRef(ctx, input.jobId))
@@ -196,7 +233,7 @@ export async function deliver(ctx: ToolContext, input: { jobId: bigint; content:
 
 /** Fetch, check the on-chain hash, decrypt. Doesn't confirm. */
 export async function fetchDelivery(ctx: ToolContext, input: { jobId: bigint; buyerSk: Hex }) {
-  const job = await readJob(ctx, input.jobId)
+  const job = await readJob(ctx, input.jobId, (j) => j.deliveryCid !== '')
   if (!job.deliveryCid) throw new Error(`job ${input.jobId} has no delivery`)
   const blob = await ctx.ipfs.get(job.deliveryCid)
   if (keccak256(blob) !== job.ciphertextHash) throw new Error(`job ${input.jobId}: delivery does not match ciphertextHash`)
