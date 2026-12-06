@@ -37,3 +37,15 @@ Checked against the installed `dist/*.d.ts` and the shipped Solidity. The README
 | Approve a cancelled request | `TransactionStatusMismatch(1, 4)` 0x10423d7c | approve |
 | Owner approves the broadcaster freeze before release | `BeforeReleaseTime` 0xee142cd7 | approve |
 | Role batch from the old broadcaster after freezing to `0x…dEaD` | `NoPermission(oldBroadcaster)` 0xf37a3442 | `_validateBroadcaster` |
+
+## Live Sepolia setup (2026-12-05/06)
+
+Account [`0x726aeff7dc7BB547723a1234922E5C25E3CA7F63`](https://sepolia.etherscan.io/address/0x726aeff7dc7BB547723a1234922E5C25E3CA7F63) is a clone of the official `BasicAccount` `0xcd82b509a099b69e612ebc8c20bbe9f900b17402`, minted through the official `BasicFactory` `0xd0b7fb73518a6f02a06213c909ecb9f410c48da8`. Both addresses come from `@bloxchain/contracts` 2.0.0 `official-deployed-addresses.json`. Transactions are in `services/governance/deployments/sepolia.json`.
+
+- **The mint costs far more gas on Sepolia than locally.** Since about 2026-12-05 Sepolia runs a raised-gas fork. A `cloneBlox` mint used about 76.7M gas on chain, against 16.2M under Foundry 1.7.1. Public nodes cap `eth_call` below that, so the SDK's pre-flight simulation reverted with `OperationFailed()` and looked like a real failure. We now pass an explicit limit (`mint gas=100000000`) and skip the node pre-flight (`simulationMode: 'skip'`). `waitForTransactionAndAssertInner` still checks the result. The catalog's `sendWithGasLimit` of 100M was the right number. A note that it must be sent as-is, not simulated, would have saved us an hour.
+- **`eth_estimateGas` starved our first guard config batch.** The account catches inner reverts, so the estimate settled on a limit at which the inner config work ran out of gas while the outer transaction succeeded. Nothing was applied, and only `waitForTransactionAndAssertInner` caught it. An explicit limit per batch (`configure gas=80000000`) fixed it. The SDK could refuse to estimate config batches, or add headroom for the inner call.
+- **What worked first time:** the role batch, `resolveHandlerForSelectors` once the guard batch had landed, `flowReadiness` (every flow OPEN after `configure`), `executeWithTimeLock` requests (freeze txId 4, `EvaluatorRegistry.remove` txIds 5 and 6), and reading pending requests with a `readAs` sender.
+
+## Builder Feedback Form
+
+- [ ] **TODO (human):** complete the Bloxchain Builder Feedback Form with the repo URL and a link to this file. Then tick this box and the matching line in `README.md`. Not done yet.

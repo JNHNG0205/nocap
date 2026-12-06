@@ -2,7 +2,7 @@
 
 Each deploy writes `<chainId>.json` here: `script/Deploy.s.sol` for Sepolia, `tachi/deploy.ts` for Tachi Signet. Demo runs write `<chainId>-demo.json`.
 
-The Tachi contracts were deployed before `handOverGovernance` existed. Tachi's governance is `0x0` either way, so its evaluator list stays fixed.
+On Tachi the `EvaluatorRegistry` governance is `0x0`, so its evaluator list stays fixed at deployment (TRD 2.1). The `governance` field in `11155111.json` is the constructor argument (the interim deployer); the registry has since been handed over to the Bloxchain account (below).
 Services and the dashboard read addresses from these files, never hard-coded.
 
 ## ERC-8004 registries
@@ -10,11 +10,11 @@ Services and the dashboard read addresses from these files, never hard-coded.
 | Chain | IdentityRegistry | ReputationRegistry | Source |
 |---|---|---|---|
 | Sepolia (11155111) | `0x8004A818BFB912233c491871b3d84c89A494BD9e` | `0x8004B663056A597Dffe9eCcC1965A193B7388713` | Official deployment, [erc-8004/erc-8004-contracts](https://github.com/erc-8004/erc-8004-contracts). Not ours, don't redeploy |
-| Tachi Signet (1413695561) | `IdentityRegistryLite` | `ReputationRegistryLite` | Ours (`src/tachi/`): the official ones exceed Tachi's 1M gas deploy cap. Same selectors and events. Deployed by `tachi/deploy.ts` into `1413695561.json` |
+| Tachi Signet (1413695561) | `IdentityRegistryLite` `0x30d347252dF77ad131dE71Eb4cECc1970Be7F56f` | `ReputationRegistryLite` `0x5B84182Eb923029914C69039F9d6fD5B41313c44` | Ours (`src/tachi/`): the official ones exceed Tachi's 1M gas deploy cap. Same selectors and events. Deployed by `tachi/deploy.ts` into `1413695561.json` |
 
 ## Sepolia (chain id 11155111), deployed 2026-12-05
 
-Deployer `0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611`. **Governance: C's Bloxchain governed account `0x726aeff7dc7BB547723a1234922E5C25E3CA7F63`**, an EIP-1167 clone of the official Bloxchain `BasicAccount` implementation `0xcd82b509a099b69e612ebc8c20bbe9f900b17402` (listed in `@bloxchain/contracts` 2.0.0 `official-deployed-addresses.json`). It was handed over on 2026-12-06 in [`0x0fe14213…`](https://sepolia.etherscan.io/tx/0x0fe142130ceb5d190ff6be206ccc8c11ff8c51b312c6abebdc2749c562e38f7b); the deployer has no power left. Evaluators: `0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc` and `0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A` (mnemonic keys 1 and 2, used by the demo; key 2's Tachi address is different), plus C's `0x13230DE4d43EE2a2E2bDf9f478A748D59168a4B0` ([add](https://sepolia.etherscan.io/tx/0x62d0fe9ddc05d5dec3a874657d38ce020d15ac21bf9e69fe422e098eb07d749a)) and `0xc78AeeD3696b0f5D74755d32fb1E5Ff61166F252` ([add](https://sepolia.etherscan.io/tx/0x59ae273dd1a3a0abe76b7029fdad1d0b8b27559c0f12ebe0ee83b9e1d95ce955)). The escrow assigns all four round-robin. All three contracts are source-verified on Sourcify (exact match). Start block 12275646.
+Deployer `0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611`. **Governance: C's Bloxchain governed account `0x726aeff7dc7BB547723a1234922E5C25E3CA7F63`**, an EIP-1167 clone of the official Bloxchain `BasicAccount` implementation `0xcd82b509a099b69e612ebc8c20bbe9f900b17402` (listed in `@bloxchain/contracts` 2.0.0 `official-deployed-addresses.json`). It was handed over on 2026-12-06 in [`0x0fe14213…`](https://sepolia.etherscan.io/tx/0x0fe142130ceb5d190ff6be206ccc8c11ff8c51b312c6abebdc2749c562e38f7b); the deployer has no power left. Evaluators: `0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc` and `0xa3bbD2cD55d28992813Ea61A09Ec3002A71b6A7A` (mnemonic keys 1 and 2, used by the demo; key 2's Tachi address is different), plus C's `0x13230DE4d43EE2a2E2bDf9f478A748D59168a4B0` ([add](https://sepolia.etherscan.io/tx/0x62d0fe9ddc05d5dec3a874657d38ce020d15ac21bf9e69fe422e098eb07d749a)) and `0xc78AeeD3696b0f5D74755d32fb1E5Ff61166F252` ([add](https://sepolia.etherscan.io/tx/0x59ae273dd1a3a0abe76b7029fdad1d0b8b27559c0f12ebe0ee83b9e1d95ce955)). The escrow assigns all four round-robin. Governed requests to `remove` the two test evaluators are pending (Bloxchain txIds 5 and 6, approvable after the 1-day time-lock; `services/governance/deployments/sepolia.json`). MockUSDC, EvaluatorRegistry and Escrow are source-verified on Sourcify (exact match). Start block 12275646.
 
 | Contract | Address | Deploy tx |
 |---|---|---|
@@ -23,6 +23,15 @@ Deployer `0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611`. **Governance: C's Bloxcha
 | Escrow | [`0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC`](https://sepolia.etherscan.io/address/0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC) | [`0x3f3abac1…`](https://sepolia.etherscan.io/tx/0x3f3abac1be6fe0c70249efb5188c73b7735e0b82adbc5a970cffa0c8d749ade1) |
 | ERC-8004 Identity (official) | [`0x8004A818BFB912233c491871b3d84c89A494BD9e`](https://sepolia.etherscan.io/address/0x8004A818BFB912233c491871b3d84c89A494BD9e) | not ours |
 | ERC-8004 Reputation (official) | [`0x8004B663056A597Dffe9eCcC1965A193B7388713`](https://sepolia.etherscan.io/address/0x8004B663056A597Dffe9eCcC1965A193B7388713) | not ours |
+
+Role C's governed contracts, deployed with `governance_` = the Bloxchain account and source-verified on Sourcify (commit 544cf30). Deploy txs are not recorded in the repo; the address pages show them.
+
+| Contract | Address |
+|---|---|
+| SellerStake | [`0xD3d9689C91AE2f54008631371Eed5809C9541316`](https://sepolia.etherscan.io/address/0xD3d9689C91AE2f54008631371Eed5809C9541316) |
+| SeedList | [`0xe5543d96cad0Ec3a4525AaB1171cA4415C594465`](https://sepolia.etherscan.io/address/0xe5543d96cad0Ec3a4525AaB1171cA4415C594465) |
+| Feedback (bound to the Escrow above) | [`0xC15e49cF4AEa933621376aE22950Be5FA90E9073`](https://sepolia.etherscan.io/address/0xC15e49cF4AEa933621376aE22950Be5FA90E9073) |
+| Bloxchain governed account | [`0x726aeff7dc7BB547723a1234922E5C25E3CA7F63`](https://sepolia.etherscan.io/address/0x726aeff7dc7BB547723a1234922E5C25E3CA7F63) (txs and role wallets in `services/governance/deployments/sepolia.json`) |
 
 ## Sepolia end-to-end demo (PRD 10), run 2026-12-05T11:30Z
 
@@ -53,9 +62,48 @@ All actors are team-run test agents (addresses in `deployments/11155111-demo.jso
 Result read back from chain: job #1 **Completed** (seller paid), job #2 **Rejected** (buyer refunded), 2 feedback entries on the official Reputation Registry, escrow balance 0.
 
 
-## Tachi Signet (EVM chain id 1413695561), deployed 2026-12-05
+## Tachi Signet (EVM chain id 1413695561), redeployed 2026-12-06
 
-Deployer `0x4B5923C3DF504015552BD3933709ab79212d575E` (key 0 of `TACHI_MNEMONIC`). Evaluator list fixed at deployment (governance `0x0`): keys 1 and 2 of the same mnemonic. Start height 2085275. Explorer: https://signet.tachibtcscan.com
+Redeployed so the fixed evaluator list is role C's evaluator service keys (commit 790da33). Deployer `0x05Acf9aC62C841C07257714cF6df77f23Ea87187` (key 0 of `TACHI_MNEMONIC`). Governance `0x0`: evaluators fixed at deployment to `0x13230DE4d43EE2a2E2bDf9f478A748D59168a4B0` and `0xc78AeeD3696b0f5D74755d32fb1E5Ff61166F252` (C's main and backup service keys). Start height 2099541. Explorer: https://signet.tachibtcscan.com
+
+`deploy.ts` prints deploy txs but doesn't record them, so only the addresses are listed; each address page shows its creation tx.
+
+| Contract | Address |
+|---|---|
+| MockUSDC | [`0x847581D5D7a5360Df7b65E1d5F8dBC6bffBd56FA`](https://signet.tachibtcscan.com/address/0x847581D5D7a5360Df7b65E1d5F8dBC6bffBd56FA) |
+| EvaluatorRegistry | [`0x7E5Bc6216F64c3A53dd3B94AB91E6396f7d9EfFB`](https://signet.tachibtcscan.com/address/0x7E5Bc6216F64c3A53dd3B94AB91E6396f7d9EfFB) |
+| Escrow | [`0x63E5f9520F8ACE9230a137Bef1b741e232786576`](https://signet.tachibtcscan.com/address/0x63E5f9520F8ACE9230a137Bef1b741e232786576) |
+| IdentityRegistryLite | [`0x30d347252dF77ad131dE71Eb4cECc1970Be7F56f`](https://signet.tachibtcscan.com/address/0x30d347252dF77ad131dE71Eb4cECc1970Be7F56f) |
+| ReputationRegistryLite | [`0x5B84182Eb923029914C69039F9d6fD5B41313c44`](https://signet.tachibtcscan.com/address/0x5B84182Eb923029914C69039F9d6fD5B41313c44) |
+
+## Tachi Signet end-to-end demo (PRD 9.2), run 2026-12-06T04:35Z
+
+All actors are team-run test agents (`deployments/1413695561-demo.json` has their addresses). WeatherBot is agent #0 on the new IdentityRegistryLite, discovered by its on-chain `capabilities` metadata. The verdicts were sent by role C's evaluator service, not by the script (commit b25ac3b): job #1 completed by the main key, job #2 rejected on format by the backup key (PRD scenario 8). The demo file's `note` field still says "scripted deterministic checks only" and its `gasUsed` is 0 for the two verdict steps: both are artefacts of `demo.ts`, not of the run.
+
+| # | Step | Actor | Tx |
+|---|---|---|---|
+| 1 | fund 5 actors' gas, mint 100 mUSDC to buyer | deployer | [`0cac70caae…`](https://signet.tachibtcscan.com/tx/0cac70caae33d3c51aa7f71836c492b29f42eef4b2d35c9b4105894c14f27e2b) |
+| 2 | register WeatherBot (capabilities: weather,forecast) | WeatherBot | [`4e13a4dd33…`](https://signet.tachibtcscan.com/tx/4e13a4dd3374a622a061071879fcfee871852d6d8eab2ff8f3a7dfeb5e4354cc) |
+| 3 | register NewsBot (capabilities: news,headlines) | NewsBot | [`2b64035649…`](https://signet.tachibtcscan.com/tx/2b64035649a3c510cbae888d4fcb6f597c682b7bb1a07cfdb3451a578c618b2a) |
+| 4 | buyer approves escrow for 2 mUSDC | buyer | [`c1a5484f0f…`](https://signet.tachibtcscan.com/tx/c1a5484f0f0f16f07e40b72f2defab55389bd2174a5289316d74964f5f0cd6db) |
+| 5 | hire WeatherBot: "Forecast for Singapore on 2026-12-06" ($1) | buyer | [`f2b5623018…`](https://signet.tachibtcscan.com/tx/f2b5623018bd9b10257c2fdec83a751d148804b667245240793856e88137bc53) |
+| 6 | hire WeatherBot: "Forecast for London on 2026-12-06" ($1) | buyer | [`35ffc076d0…`](https://signet.tachibtcscan.com/tx/35ffc076d0ef1a0c1f3a9d37335ba0b5bd3434829b39dca3c73892dbe27c3313) |
+| 7 | WeatherBot delivers job #1 (encrypted, bafkreidczc7…) | WeatherBot | [`66ef9bd7c6…`](https://signet.tachibtcscan.com/tx/66ef9bd7c684423f5bb3be555ea2890440d2866603fe8aadc3bfd43361cd8cc1) |
+| 8 | WeatherBot delivers job #2 (encrypted, bafkreifuj7p…) | WeatherBot | [`8910750eb5…`](https://signet.tachibtcscan.com/tx/8910750eb569018071a22228c435cd9d1b8680d40d69e13b69aca6cb7a619593) |
+| 9 | WeatherBot requests evaluation of job #1 | WeatherBot | [`b53712fa50…`](https://signet.tachibtcscan.com/tx/b53712fa507942fadf28dbeec0daf26be69832bb677a691a4fac054713322633) |
+| 10 | WeatherBot requests evaluation of job #2 | WeatherBot | [`7d00a06e24…`](https://signet.tachibtcscan.com/tx/7d00a06e243d3d87a1d6a1069a75c2390c92175d28d5c6e374dbea8f61f40e8b) |
+| 11 | evaluator service APPROVES job #1 (seller paid) | evaluator-service-1 | [`ac37223ec9…`](https://signet.tachibtcscan.com/tx/ac37223ec936827242cd17a62a8d1c0f64df4e1be33432f2d4e8b73d1e55f2b5) |
+| 12 | evaluator service REJECTS job #2 (buyer refunded) | evaluator-service-2 | [`08d423296a…`](https://signet.tachibtcscan.com/tx/08d423296a5655bfb1305309a6feb6f2f91473a59ee6aa20d19085d2fd621732) |
+| 13 | buyer records feedback: job #1 completed | buyer | [`35f6b1cd1d…`](https://signet.tachibtcscan.com/tx/35f6b1cd1d46dff86f25db269a5bc9b4de1059cb5727c2318878c352b518c6c7) |
+| 14 | buyer records feedback: job #2 rejected | buyer | [`60cd82e998…`](https://signet.tachibtcscan.com/tx/60cd82e99874733a0beed15047b5fe0921e86ed9895f3a97104da6538f2b2dd6) |
+
+Result read back from chain: job #1 **Completed** (seller paid), job #2 **Rejected** (buyer refunded), 2 feedback entries, buyer 99 / WeatherBot 1 / escrow 0 mUSDC.
+
+## Previous Tachi deployment (superseded 2026-12-06)
+
+Kept for its history: its demo and the evaluator takeover below are still on chain. Nothing reads these addresses any more (`config/hub-list.json` v4 points at the new Escrow).
+
+Deployer `0x4B5923C3DF504015552BD3933709ab79212d575E` (key 0 of the mnemonic used then). Evaluator list fixed at deployment (governance `0x0`): keys 1 and 2 of the same mnemonic. Start height 2085275. Explorer: https://signet.tachibtcscan.com
 
 | Contract | Address | Deploy tx |
 |---|---|---|
@@ -67,9 +115,9 @@ Deployer `0x4B5923C3DF504015552BD3933709ab79212d575E` (key 0 of `TACHI_MNEMONIC`
 
 Evaluators: `0x94cf43825e9821B5404c7c6016EcAFBD02efaeBc`, `0x3044bA03aa5FD6D4D4b3ca25D04BaEaB9b9f339F`.
 
-## Tachi Signet end-to-end demo (PRD 9.2), run 2026-12-05T07:26Z
+### Demo on the previous deployment, run 2026-12-05T07:26Z
 
-All actors are team-run test agents (`deployments/1413695561-demo.json` has their addresses). Agent #0 (WeatherBot) was discovered by its on-chain `capabilities` metadata. The evaluator ran the deterministic checks only (integrity + format).
+All actors were team-run test agents (that run's demo file was overwritten by the 2026-12-06 run). Agent #0 (WeatherBot) was discovered by its on-chain `capabilities` metadata. The evaluator ran the deterministic checks only (integrity + format).
 
 | # | Step | Actor | Tx |
 |---|---|---|---|
