@@ -2,7 +2,7 @@
   "about": "Per-chain demo timing for agents and seeding. The escrow windows are fixed by A's deployment (600 s each on Sepolia; the Anvil fixture uses the same Deploy.s.sol defaults).",
   "anvil": {
     "expirySeconds": 600,
-    "evaluateWhenSecondsLeft": 570,
+    "evaluateWhenSecondsLeft": 500,
     "pollMs": 2000,
     "settleTimeoutSeconds": 1200
   },
