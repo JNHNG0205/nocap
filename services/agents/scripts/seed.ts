@@ -213,12 +213,11 @@ if (isAnvil) {
   await createTestClient({ mode: 'anvil', chain, transport: http(RPC_URL) }).setBalance({ address: faucet.address, value: total })
 }
 log(`gas: ${txCount.size} wallets from gas-faucet ${faucet.address}`)
-await Promise.all(
-  [...txCount].map(async ([id, n]) => {
-    const hash = await walletFor('gas-faucet').sendTransaction({ to: acct(id).address, value: BigInt(n) * perTx })
-    await client.waitForTransactionReceipt({ hash })
-  }),
-)
+// One at a time: parallel sends from the one faucet wallet reuse a nonce on Sepolia ("replacement transaction underpriced").
+for (const [id, n] of txCount) {
+  const hash = await walletFor('gas-faucet').sendTransaction({ to: acct(id).address, value: BigInt(n) * perTx })
+  await client.waitForTransactionReceipt({ hash })
+}
 
 // ---------- steps ----------
 
