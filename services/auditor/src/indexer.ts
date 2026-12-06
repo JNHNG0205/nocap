@@ -4,7 +4,7 @@
  */
 import { decodeEventLog, encodeEventTopics, pad, toHex, type Hex as VHex } from "viem";
 import { erc20TransferAbi, erc8004EventsAbi, escrowEventsAbi, feedbackOverrideAbi, type Address, type Hex } from "@nocap/shared";
-import type { Etherscan, RawLog, RawTx } from "./etherscan.ts";
+import type { ChainSource, RawLog, RawTx } from "./etherscan.ts";
 import type { Store } from "./store.ts";
 import type { ChainData, Feedback, Job, Override, Transfer } from "./types.ts";
 
@@ -32,7 +32,7 @@ const decode8004 = (l: RawLog) =>
   decodeEventLog({ abi: erc8004EventsAbi, data: l.data as VHex, topics: l.topics as [VHex, ...VHex[]] });
 
 /** Fetches one filtered log query from block 0 (identities can predate the escrow), cached per query. */
-async function syncQuery(es: Etherscan, store: Store, key: string, address: string, toBlock: number, topics: Record<string, string>) {
+async function syncQuery(es: ChainSource, store: Store, key: string, address: string, toBlock: number, topics: Record<string, string>) {
   const from = (store.syncedTo(key) ?? -1) + 1;
   if (from > toBlock) return;
   store.putLogs(await es.logs(address, from, toBlock, topics));
@@ -40,7 +40,7 @@ async function syncQuery(es: Etherscan, store: Store, key: string, address: stri
 }
 
 /** ERC-8004 identities registered by `parties`, and the feedback on them (TRD 6.1, 8). */
-async function syncErc8004(es: Etherscan, store: Store, d: Deployment, parties: Address[], toBlock: number) {
+async function syncErc8004(es: ChainSource, store: Store, d: Deployment, parties: Address[], toBlock: number) {
   if (!d.identityRegistry || !d.reputationRegistry) return { agentIds: {}, feedback: [] };
   const owners = new Set(parties);
   for (const p of parties)
@@ -75,7 +75,7 @@ async function syncErc8004(es: Etherscan, store: Store, d: Deployment, parties: 
 }
 
 /** Fetches escrow and token logs from the last synced block up to `toBlock`. */
-async function syncLogs(es: Etherscan, store: Store, d: Deployment, toBlock: number) {
+async function syncLogs(es: ChainSource, store: Store, d: Deployment, toBlock: number) {
   const escrowFrom = (store.syncedTo("escrow") ?? d.startBlock - 1) + 1;
   if (escrowFrom <= toBlock) {
     store.putLogs(await es.logs(d.Escrow, escrowFrom, toBlock));
@@ -160,7 +160,7 @@ function nativeTransfers(txs: RawTx[], internal: boolean): Transfer[] {
 }
 
 /** Native transfers and first-seen (earliest normal, internal or token tx) for one account, up to `toBlock`. */
-async function syncAccount(es: Etherscan, store: Store, a: Address, toBlock: number) {
+async function syncAccount(es: ChainSource, store: Store, a: Address, toBlock: number) {
   const known = store.account(a);
   if (known && known.fetchedToBlock >= toBlock) return known;
   const [normal, internal] = [await es.txs("txlist", a, toBlock), await es.txs("txlistinternal", a, toBlock)];
@@ -181,12 +181,8 @@ async function syncAccount(es: Etherscan, store: Store, a: Address, toBlock: num
   return row;
 }
 
-/**
- * Indexes up to `toBlock` and returns the audit's chain data: all jobs, all token transfers, and native
- * transfers of every account within maxHops of a job party (TRD 6.1), never expanding past a hub.
- */
 /** Governance outcome overrides (TRD 3.6, 8), every one up to toBlock. */
-async function syncOverrides(es: Etherscan, store: Store, d: Deployment, toBlock: number): Promise<Override[]> {
+async function syncOverrides(es: ChainSource, store: Store, d: Deployment, toBlock: number): Promise<Override[]> {
   if (!d.Feedback) return [];
   await syncQuery(es, store, "overrides", d.Feedback, toBlock, { topic0: overrideTopic });
   return store.logs(d.Feedback, toBlock, overrideTopic).map((l) => {
@@ -201,8 +197,12 @@ async function syncOverrides(es: Etherscan, store: Store, d: Deployment, toBlock
   });
 }
 
+/**
+ * Indexes up to `toBlock` and returns the audit's chain data: all jobs, all token transfers, and native
+ * transfers of every account within maxHops of a job party (TRD 6.1), never expanding past a hub.
+ */
 export async function indexChain(
-  es: Etherscan,
+  es: ChainSource,
   store: Store,
   d: Deployment,
   toBlock: number,

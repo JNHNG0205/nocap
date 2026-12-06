@@ -11,6 +11,7 @@ What the auditor (`services/auditor`, TRD 6, 7.3, 8) gives the team, and what it
 | ENSIP-28 owned accounts (6.2) | Done, verified as the spec says (EIP-712 consent, expiry, ERC-1271). Read at the audited block |
 | Reputation (TRD 8) | Done. Feedback counts only with `tag2 = job-<id>` from the client who paid that settled job; weighted by label; governance overrides replace the outcome |
 | Statement (6.7), rerun (6.8), publish (7.3) | Done. Sign, CID, ENS audit records. Live Sepolia rerun: MATCH |
+| Tachi Signet (TRD 2.1, PRD 9.2) | Done. Same audit through Tachi's own routes (`/tachi_evmLogs`, `evmCall`, `/tachi_block`). Live audit of the Tachi WeatherBot: 2 claimed, 1 refunded, 1 unverified, both ERC-8004 feedback entries counted; rerun MATCH |
 
 ## Commands
 
@@ -26,6 +27,11 @@ pnpm --filter @nocap/auditor seed-hash                       # value for SeedLis
 
 Without `AUDITOR_PRIVATE_KEY`, `publish` computes everything and simulates the ENS write from `AUDITOR_ADDRESS`,
 sending nothing. The auditor key stays with B.
+
+**Tachi:** `audit <seller> --chain 1413695561` (no Etherscan key or `--ens`). There are no native transfers on
+Tachi (gas is paid in sats), so the funding graph is MockUSDC only, and an account's first seen time is its
+earliest MockUSDC transfer. Both can only push a buyer towards "unknown". `publish` signs and gives the CID
+but writes no ENS record (ENS is Sepolia only); pin the file to publish it.
 
 ## For each teammate
 
@@ -74,7 +80,8 @@ sending nothing. The auditor key stays with B.
 | 5 | C | `SeedList.update(seed-hash)` through governance | Seed list anchored (warning until then) | After B commits the seed list |
 | 6 | D | Real-Pinata `audit_revenue` run: pinned CID = auditor CID | Confidence that `audit-link` resolves | Check |
 | 7 | A | `identityRegistry`, `reputationRegistry` in `deployments/11155111.json` | Nothing (fallback: `11155111-demo.json`) | Optional |
-| 8 | Team | Audit Tachi too, or Sepolia only? Tachi needs a `tachi_*` log reader instead of Etherscan | Tachi statement | Decision |
+| 8 | D / A | Tachi demo jobs for the PRD 9.2 story (one approved, one rejected exist already); Tachi WeatherBot's address if it changes | Tachi statement | Have one |
+| 9 | E | Where the dashboard shows the Tachi statement (no ENS on Tachi: by CID) | Tachi on the dashboard | Open |
 
 ### What the team needs from B
 
@@ -89,8 +96,8 @@ sending nothing. The auditor key stays with B.
 
 ### B's own setup
 
-- [ ] Fund the auditor `0x9179…7a10` with ~0.05 Sepolia ETH (ENS writes).
-- [ ] Add `SEPOLIA_RPC_URL` to `services/auditor/.env` (ENS reads at past blocks).
+- [x] Fund the auditor `0x9179…7a10` with ~0.05 Sepolia ETH (ENS writes).
+- [x] Add `SEPOLIA_RPC_URL` to `services/auditor/.env` (ENS reads at past blocks).
 - [ ] Back up `AUDITOR_PRIVATE_KEY`. It never leaves B's machine; others simulate with `AUDITOR_ADDRESS`.
 
 ### Order
