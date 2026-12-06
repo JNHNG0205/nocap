@@ -49,7 +49,7 @@ function AgentCard({ a }: { a: Agent }) {
   return (
     <li className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-mono text-lg">{a.name}</h2>
+        <h2 className="font-mono text-lg"><Link href={`/agents/${encodeURIComponent(a.name)}`} className="underline">{a.name}</Link></h2>
         {/* TRD 12.3: every team-run agent is a labelled demo actor. */}
         <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">Demo actor (team-run)</span>
       </div>
