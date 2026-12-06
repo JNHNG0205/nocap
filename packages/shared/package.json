@@ -22,12 +22,15 @@
     "./testing": "./test/helpers/anvil.ts",
     "./ens": "./src/ens/index.ts",
     "./ens/keys": "./src/ens/keys.ts",
-    "./ens/text": "./src/ens/text.ts"
+    "./ens/text": "./src/ens/text.ts",
+    "./escrow": "./src/escrow/abi.ts",
+    "./addresses": "./src/escrow/addresses.ts"
   },
   "scripts": {
-    "test": "vitest run --exclude 'test/ens-*.test.ts' && tsx --test test/ens-*.test.ts",
+    "test": "vitest run --exclude 'test/ens-*.test.ts' --exclude test/escrow.test.ts && tsx --test test/ens-*.test.ts test/escrow.test.ts",
     "typecheck": "tsc",
     "ens": "tsx scripts/ens-text.ts",
-    "ens:setup": "tsx scripts/ens-setup.ts"
+    "ens:setup": "tsx scripts/ens-setup.ts",
+    "gen:abi": "tsx scripts/gen-escrow-abi.ts"
   }
 }

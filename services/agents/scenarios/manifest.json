@@ -1,0 +1,60 @@
+{
+  "about": "PRD 7 demo scenarios for WeatherBot. Every wallet is a team-run test actor (CLAUDE.md invariant 7). Read with README.md. The seeding script runs `steps` in order; B uses `wallets` + `expected` as the auditor fixture.",
+  "priceUsd": 1,
+  "expected": {
+    "seller": "weatherbot",
+    "totals": { "claimed": 100, "refunded": 2, "selfPaid": 40, "swapped": 10, "unverified": 46, "real": 2 },
+    "independentBuyers": 2
+  },
+  "wallets": [
+    { "id": "gas-faucet", "kind": "infra", "hdIndex": 0, "hubType": "faucet", "gasFrom": "external", "usdcFrom": null, "role": "Pays gas to every other wallet. Listed in the hub list as `faucet`, so shared gas funding never links anyone." },
+    { "id": "sim-exchange", "kind": "infra", "hdIndex": 1, "hubType": "simulated-exchange", "gasFrom": "gas-faucet", "usdcFrom": "mint", "role": "Simulated exchange hot wallet (TRD 6.3). Funds the scenario 1, 3, 5, 6 and 8 buyers." },
+    { "id": "weatherbot", "kind": "seller", "hdIndex": 2, "gasFrom": "gas-faucet", "usdcFrom": "mint", "role": "The audited seller. $1/job forecasts from Open-Meteo." },
+    { "id": "newsbot", "kind": "seller", "hdIndex": 3, "gasFrom": "gas-faucet", "usdcFrom": "mint", "role": "Second seller; WeatherBot's swap partner (scenario 4). Hacker News headlines.", "asBuyerOfWeatherbot": { "scenario": 4, "label": "linked", "linkType": "swapped", "usd": 10 } },
+    { "id": "seed-1", "kind": "seed-seller", "hdIndex": 4, "gasFrom": "gas-faucet", "usdcFrom": null, "role": "Seed-list seller (TRD 6.4): word count." },
+    { "id": "seed-2", "kind": "seed-seller", "hdIndex": 5, "gasFrom": "gas-faucet", "usdcFrom": null, "role": "Seed-list seller (TRD 6.4): SHA-256 digest." },
+    { "id": "seed-3", "kind": "seed-seller", "hdIndex": 6, "gasFrom": "gas-faucet", "usdcFrom": null, "role": "Seed-list seller (TRD 6.4): text reverse." },
+    { "id": "rival", "kind": "infra", "hdIndex": 7, "gasFrom": "gas-faucet", "usdcFrom": "mint", "role": "A competitor's owner wallet. Funds the scenario 7 attackers. Not linked to WeatherBot." },
+    { "id": "evaluator-standin", "kind": "infra", "hdIndex": 8, "anvilOnly": true, "gasFrom": "gas-faucet", "usdcFrom": null, "role": "Anvil only: stand-in for C's evaluator (integrity + required output keys, no LLM). On Sepolia/Tachi, C's evaluator decides." },
+
+    { "id": "s1-buyer", "kind": "buyer", "fresh": true, "scenario": 1, "gasFrom": "gas-faucet", "usdcFrom": "sim-exchange", "label": "independent", "rule": "TRD 6.5 step 4: completed jobs with all 3 seed-list sellers", "usd": 1, "line": "real" },
+    { "id": "s2-buyer", "kind": "buyer", "fresh": true, "scenario": 2, "gasFrom": "gas-faucet", "usdcFrom": "weatherbot", "label": "linked", "rule": "TRD 6.5 step 1: weatherbot → s2-buyer, 1 hop (the deliberate link)", "usd": 40, "line": "selfPaid" },
+    { "id": "s3-buyer", "kind": "buyer", "fresh": true, "count": 4, "scenario": 3, "gasFrom": "gas-faucet", "usdcFrom": "sim-exchange", "label": "unknown", "rule": "TRD 6.5 step 6: hub-funded and new", "usd": 10, "line": "unverified" },
+    { "id": "s5-buyer", "kind": "buyer", "fresh": true, "scenario": 5, "gasFrom": "gas-faucet", "usdcFrom": "sim-exchange", "label": "unknown", "rule": "TRD 6.5 step 6: hub-funded and new; upgrades later", "usd": 1, "line": "unverified" },
+    { "id": "s6-buyer", "kind": "buyer", "fresh": true, "scenario": 6, "gasFrom": "gas-faucet", "usdcFrom": "sim-exchange", "label": "independent", "rule": "TRD 6.5 step 4: completed jobs with all 3 seed-list sellers", "usd": 1, "line": "real", "note": "Refund farmer: takes the data, never confirms; WeatherBot requests evaluation, delivery passes." },
+    { "id": "s7-buyer", "kind": "buyer", "fresh": true, "count": 5, "scenario": 7, "gasFrom": "gas-faucet", "usdcFrom": "rival", "label": "unknown", "rule": "TRD 6.5 step 6: funded by a new non-hub account outside WeatherBot's group", "usd": 1, "line": "unverified", "note": "Competitor attack: never confirms; deliveries pass evaluation." },
+    { "id": "s8-buyer", "kind": "buyer", "fresh": true, "scenario": 8, "gasFrom": "gas-faucet", "usdcFrom": "sim-exchange", "label": "unknown", "rule": "Label irrelevant: both jobs are rejected and refunded", "usd": 2, "line": "refunded", "note": "WeatherBot's data source is down for these 2 jobs; deliveries fail evaluation." }
+  ],
+  "steps": [
+    { "do": "gas", "from": "gas-faucet", "to": "*" },
+    { "do": "mint", "to": "sim-exchange", "usd": 51 },
+    { "do": "mint", "to": "weatherbot", "usd": 50 },
+    { "do": "mint", "to": "newsbot", "usd": 10 },
+    { "do": "mint", "to": "rival", "usd": 5 },
+    { "do": "transfer", "from": "sim-exchange", "to": "s1-buyer", "usd": 4 },
+    { "do": "transfer", "from": "sim-exchange", "to": "s3-buyer", "usd": 10 },
+    { "do": "transfer", "from": "sim-exchange", "to": "s5-buyer", "usd": 1 },
+    { "do": "transfer", "from": "sim-exchange", "to": "s6-buyer", "usd": 4 },
+    { "do": "transfer", "from": "sim-exchange", "to": "s8-buyer", "usd": 2 },
+    { "do": "transfer", "from": "weatherbot", "to": "s2-buyer", "usd": 40 },
+    { "do": "transfer", "from": "rival", "to": "s7-buyer", "usd": 1 },
+
+    { "do": "jobs", "scenario": 1, "buyer": "s1-buyer", "seller": "seed-1", "count": 1, "confirm": true, "why": "seed history first (TRD 6.5 step 4)" },
+    { "do": "jobs", "scenario": 1, "buyer": "s1-buyer", "seller": "seed-2", "count": 1, "confirm": true },
+    { "do": "jobs", "scenario": 1, "buyer": "s1-buyer", "seller": "seed-3", "count": 1, "confirm": true },
+    { "do": "jobs", "scenario": 6, "buyer": "s6-buyer", "seller": "seed-1", "count": 1, "confirm": true, "why": "seed history first (TRD 6.5 step 4)" },
+    { "do": "jobs", "scenario": 6, "buyer": "s6-buyer", "seller": "seed-2", "count": 1, "confirm": true },
+    { "do": "jobs", "scenario": 6, "buyer": "s6-buyer", "seller": "seed-3", "count": 1, "confirm": true },
+
+    { "do": "jobs", "scenario": 1, "buyer": "s1-buyer", "seller": "weatherbot", "count": 1, "confirm": true },
+    { "do": "jobs", "scenario": 2, "buyer": "s2-buyer", "seller": "weatherbot", "count": 40, "confirm": true },
+    { "do": "jobs", "scenario": 3, "buyer": "s3-buyer", "seller": "weatherbot", "count": 10, "confirm": true },
+    { "do": "jobs", "scenario": 4, "buyer": "newsbot", "seller": "weatherbot", "count": 10, "confirm": true, "why": "NewsBot buys first, with its own minted USDC" },
+    { "do": "jobs", "scenario": 4, "buyer": "weatherbot", "seller": "newsbot", "count": 10, "confirm": true, "why": "then WeatherBot buys back, within the hour" },
+    { "do": "jobs", "scenario": 5, "buyer": "s5-buyer", "seller": "weatherbot", "count": 1, "confirm": true },
+    { "do": "jobs", "scenario": 6, "buyer": "s6-buyer", "seller": "weatherbot", "count": 1, "confirm": false },
+    { "do": "jobs", "scenario": 7, "buyer": "s7-buyer", "seller": "weatherbot", "count": 1, "confirm": false },
+    { "do": "jobs", "scenario": 8, "buyer": "s8-buyer", "seller": "weatherbot", "count": 2, "confirm": false, "outage": true },
+    { "do": "settle", "seller": "weatherbot", "why": "wait for the watcher and evaluator to settle scenarios 6, 7, 8" }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@nocap/agents",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@nocap/agent-tools": "workspace:*",
+    "@nocap/shared": "workspace:*",
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc",
+    "seed": "tsx scripts/seed.ts"
+  }
+}
