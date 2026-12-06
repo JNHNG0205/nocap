@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { Suspense } from 'react'
+import { CidForm } from './cid-form'
 import { configuredNames, readAgent, type Agent } from '@/lib/agents'
 
 export default function Home({ searchParams }: PageProps<'/'>) {
@@ -10,6 +11,7 @@ export default function Home({ searchParams }: PageProps<'/'>) {
         Read live from ENS on Sepolia. <code>real-customers</code>, <code>audited-profit</code> and <code>audit-link</code> are written by the NoCap auditor only; an empty value means no statement has been published.
       </p>
       <p className="mt-2 text-sm"><Link href="/governance" className="underline">Governance: requests, time-locks, evaluators, slashes →</Link></p>
+      <CidForm />
       <Suspense fallback={<p className="mt-8 text-sm text-zinc-500">Reading ENS…</p>}>
         <Directory searchParams={searchParams} />
       </Suspense>

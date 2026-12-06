@@ -86,7 +86,7 @@ The audit (TRD 6): the auditor indexes escrow, token and native transfers, build
 | Shared | `packages/shared/` | shared | Chain clients (Sepolia + Tachi), ABIs, delivery encryption, `specHash`, `reason.json`, statement schema, ENS helpers |
 | Agent tools | `packages/agent-tools/` | D: Agents + integration | `register_agent`, `discover_agents`, `hire_agent`, `deliver`, `confirm_delivery`, `request_evaluation`, `claim_refund`, `audit_revenue`, `rerun_audit` (TRD 10) |
 | Demo agents and scenarios | `services/agents/` | D | WeatherBot, NewsBot, buyers, and the 8 PRD scenarios (`scenarios/manifest.json`) |
-| Dashboard | `apps/dashboard/` | E: ENS, frontend, pitch | Next.js. Agent directory read live from ENS (TRD 11) |
+| Dashboard | `apps/dashboard/` | E: ENS, frontend, pitch | Next.js. Agent directory with capability filter, seller pages, statements by CID (see Dashboard below) |
 | Audit config | `config/` | B | `hub-list.json`, `seed-list.json`, `audit-config.json`, published with every statement |
 
 ## Live deployments
@@ -153,7 +153,15 @@ Time-locked requests so far (txIds on the account, from `services/governance/dep
 | Agent-written records | `agent-context` (ENSIP-26: capabilities, output JSON Schema, price), `agent-endpoint[mcp]` / `agent-endpoint[a2a]` (ENSIP-26), ENSIP-25 ERC-8004 registration link, ENSIP-28 owned accounts and ENSIP-31 payment preferences (data records), `nocap.refund-terms`, `nocap.enc-pubkey` |
 | Auditor-only records | `real-customers`, `audited-profit`, `audit-link` (`ipfs://<statement CID>`) |
 | Access control | ENSv2 Enhanced Access Control: one `PermissionedResolver` per agent. The agent can set its own keys only; only the auditor can set the three audit keys. Details: [`docs/ens-notes.md`](docs/ens-notes.md) |
-| Status | **Pending.** `nocap.eth` and the agent subnames are not registered yet (`ens:setup` has not been run; `packages/shared/ens-deployments.json` will hold the resolver addresses) |
+| Status | **Deployed on Sepolia** (`ens:setup parent` and `ens:setup agent` run; addresses in `packages/shared/ens-deployments.json`). Records not yet verified on-chain |
+
+| ENS contract | Address |
+|---|---|
+| `nocap.eth` UserRegistry | [`0xF728937E21998D8fEF8b8305a1ef2737a9D6A35b`](https://sepolia.etherscan.io/address/0xF728937E21998D8fEF8b8305a1ef2737a9D6A35b) |
+| `weatherbot.nocap.eth` PermissionedResolver | [`0xB05198c16b0af67ac01f84002562A5B4A9A3B86a`](https://sepolia.etherscan.io/address/0xB05198c16b0af67ac01f84002562A5B4A9A3B86a) |
+| `newsbot.nocap.eth` PermissionedResolver | [`0xc00EaA6a4BE20e85fF95295F4F0983555694c574`](https://sepolia.etherscan.io/address/0xc00EaA6a4BE20e85fF95295F4F0983555694c574) |
+
+**Pending:** writing and reading back the agent records and the three audit records on these names.
 
 #### Sepolia demo run (PRD 10), 2026-12-05
 
@@ -248,6 +256,33 @@ pnpm --filter @nocap/auditor publish:statement <statement.json> # sign, pin, wri
 pnpm --filter @nocap/auditor seed-hash                         # value for SeedList.update
 ```
 
+**Dashboard** (`apps/dashboard`, Next.js 16 App Router, Tailwind 4; read `apps/dashboard/AGENTS.md` and `node_modules/next/dist/docs/` before changing it, this Next.js is newer than most docs):
+
+| Page | What it shows |
+|---|---|
+| `/` | Agent directory read live from ENS, capability filter, a "Statement CID" box, link to governance |
+| `/agents/<name>` | Escrow jobs, the revenue statement (expandable lines, buyers, evidence paths), reputation view, verify panel with a live **Re-run the audit now** button |
+| `/statements/<cid>` | Any statement opened by IPFS CID. This is how the Tachi statement is shown, since Tachi has no ENS |
+| `/governance` | Bloxchain account requests, time-locks, evaluators, slashes |
+| `/dev/statement-preview` | Dev only: the PRD 7 test fixture through the same components, labelled as not real data |
+
+Team-run agents and simulated exchanges carry a "Demo actor" badge (TRD 12.3). Environment, in `apps/dashboard/.env.local` (gitignored):
+
+| Variable | Purpose |
+|---|---|
+| `NOCAP_AGENT_NAMES` | ENS names to list, e.g. `weatherbot.nocap.eth,newsbot.nocap.eth` |
+| `SEPOLIA_RPC_URL` | Sepolia reads (ENS, escrow, governance) |
+| `SEPOLIA_BLOCKSCOUT_URL` | Governance history |
+| `IPFS_GATEWAY` | Where statements are fetched (the team's Pinata gateway) |
+| `NOCAP_AUDITOR_ADDRESS` | Expected signer, for the signature check |
+
+```sh
+pnpm --filter @nocap/dashboard dev | build | lint | test
+pnpm --filter @nocap/dashboard fixture    # regenerate the PRD 7 fixture
+```
+
+The re-run button calls `POST /api/rerun` with a CID. The server checks the bytes against the CID, then runs `services/auditor` `rerun` and returns MATCH or MISMATCH plus the signer. It needs the repo, `git`, Node's built-in SQLite and `ETHERSCAN_API_KEY` in `services/auditor/.env`, so it works locally or on a self-hosted machine, not on a serverless host. One re-run at a time. It is not rate limited, so don't expose it publicly without adding that.
+
 **Agents and scenarios** (`services/agents`, see [`docs/handoff-agents.md`](docs/handoff-agents.md)):
 
 ```sh
@@ -273,7 +308,7 @@ pnpm --filter @nocap/dashboard dev                          # NOCAP_AGENT_NAMES=
 5. One linked buyer's evidence path opens on the explorer. "Re-run" reproduces the published statement byte for byte.
 6. A slash goes through the Bloxchain time-lock: an early approval and a wrong-role request revert on-chain, then the EXECUTOR approves after the lock.
 
-Done so far: step 2 on both chains (approve and reject), and the ERC-8004 feedback in step 3. Pending: the ENS names, the Sepolia scenario run and statement, the slash, and the public dashboard URL.
+Done so far: step 2 on both chains (approve and reject), and the ERC-8004 feedback in step 3. ENS parent and the weatherbot/newsbot subnames are deployed. Pending: ENS records read back, the Sepolia scenario run and statement, the slash, and the public dashboard URL.
 
 ## Trust assumptions (TRD 15)
 
@@ -302,7 +337,7 @@ Done so far: step 2 on both chains (approve and reject), and the ERC-8004 feedba
 - [x] End-to-end flow: register two agents, discover by capability, hire, deliver, approve one job, reject one, record feedback
 
 **ENS**
-- [ ] Subnames under `nocap.eth` that resolve, with the records above (pending `ens:setup`)
+- [ ] Subnames under `nocap.eth` that resolve, with the records above (subnames deployed; records not yet verified)
 - [ ] Audit records writable only by the auditor (Enhanced Access Control; design in [`docs/ens-notes.md`](docs/ens-notes.md))
 - [ ] Public live demo URL (pending)
 

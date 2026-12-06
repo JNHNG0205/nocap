@@ -1,10 +1,11 @@
 // Verification panel (TRD 6.8, 11): what this server checked about the statement, and the exact command to
-// re-run the audit yourself. The re-run needs an Etherscan key and the repo, so it can't run in the browser.
+// re-run the audit yourself. The re-run button calls /api/rerun, which runs the auditor on the server.
 import type { Address } from 'viem'
 import type { Statement } from '@nocap/shared/statement'
 import type { Verification } from '@/lib/statement'
 import { Check } from './bits'
 import { CopyButton } from './copy-button'
+import { RerunButton } from './rerun-button'
 
 export type Source = { cid: string; url: string; cidMatches: boolean | null }
 export type EnsCheck = { name: string; address: Address | null; realCustomers: string | null; auditedProfit: string | null }
@@ -87,9 +88,10 @@ export function VerifyPanel({
           <CopyButton text={command} />
         </div>
         <p className="mt-1 text-sm text-zinc-500">
-          The auditor rebuilds the statement from chain data up to block {s.period.toBlock} and prints MATCH or MISMATCH, plus the signer (TRD 6.8). It reads chain history through
-          Etherscan, so it needs <code>ETHERSCAN_API_KEY</code> in <code>services/auditor/.env</code> and a clone of the repo: it can&apos;t run in the browser. Run from the repo root:
+          The auditor rebuilds the statement from chain data up to block {s.period.toBlock} and prints MATCH or MISMATCH, plus the signer (TRD 6.8). The button runs it on this
+          server (which holds the Etherscan key); you can also run it yourself from a clone of the repo with <code>ETHERSCAN_API_KEY</code> in <code>services/auditor/.env</code>:
         </p>
+        {source && <RerunButton cid={source.cid} />}
         <pre className="mt-2 overflow-x-auto rounded bg-zinc-100 p-3 text-xs dark:bg-zinc-900">{command}</pre>
         {commit?.[2] && (
           <p className="mt-1 text-sm text-amber-700">
