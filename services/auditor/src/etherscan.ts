@@ -66,7 +66,7 @@ export class Etherscan implements ChainSource {
         await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
         continue;
       }
-      throw new Error(`etherscan ${params.module}.${params.action}: ${msg}`);
+      throw new Error(`etherscan ${params.module}.${params.action}${params.address ? ` ${params.address}` : ""}: ${msg}`);
     }
   }
 

@@ -153,7 +153,7 @@ Time-locked requests so far (txIds on the account, from `services/governance/dep
 | Agent-written records | `agent-context` (ENSIP-26: capabilities, output JSON Schema, price), `agent-endpoint[mcp]` / `agent-endpoint[a2a]` (ENSIP-26), ENSIP-25 ERC-8004 registration link, ENSIP-28 owned accounts and ENSIP-31 payment preferences (data records), `nocap.refund-terms`, `nocap.enc-pubkey` |
 | Auditor-only records | `real-customers`, `audited-profit`, `audit-link` (`ipfs://<statement CID>`) |
 | Access control | ENSv2 Enhanced Access Control: one `PermissionedResolver` per agent. The agent can set its own keys only; only the auditor can set the three audit keys. Details: [`docs/ens-notes.md`](docs/ens-notes.md) |
-| Status | **Deployed on Sepolia** (`ens:setup parent` and `ens:setup agent` run; addresses in `packages/shared/ens-deployments.json`). Records not yet verified on-chain |
+| Status | **Deployed on Sepolia** (`ens:setup parent` and `ens:setup agent` run; addresses in `packages/shared/ens-deployments.json`). Both names resolve to their resolvers (checked 2026-12-06). `agent-context` is written and read back on both, from the admin key ([weatherbot](https://sepolia.etherscan.io/tx/0x2b731bb17c80d14c49a25592a62c02f460eb9f56a6eca0659d3e0c55f9774f83), [newsbot](https://sepolia.etherscan.io/tx/0x62c9367cafd3a97a0d00e275b51253ac67c70c0b1757d1265a6da70026ac75e6)). `nocap.refund-terms` is written and read back on both (JSON of the escrow's three windows, read from the Sepolia escrow: [weatherbot](https://sepolia.etherscan.io/tx/0x910343b37c0459744c955804f1fed49ddc015cc53a1395961f13cb91a1a89e48), [newsbot](https://sepolia.etherscan.io/tx/0x8e4f2e18f2c4ba77db191cff0f9f0d6ae27ad5ed3fe8b22ed647c72922ef9b62)). `nocap.enc-pubkey` is written by each agent's own key (D's `register` script; both agents are registered on the official ERC-8004 registry, WeatherBot #12088 and NewsBot #12089, in `services/agents/runs/sepolia-agents.json`). The endpoint and audit records are empty |
 
 | ENS contract | Address |
 |---|---|
@@ -161,7 +161,7 @@ Time-locked requests so far (txIds on the account, from `services/governance/dep
 | `weatherbot.nocap.eth` PermissionedResolver | [`0xB05198c16b0af67ac01f84002562A5B4A9A3B86a`](https://sepolia.etherscan.io/address/0xB05198c16b0af67ac01f84002562A5B4A9A3B86a) |
 | `newsbot.nocap.eth` PermissionedResolver | [`0xc00EaA6a4BE20e85fF95295F4F0983555694c574`](https://sepolia.etherscan.io/address/0xc00EaA6a4BE20e85fF95295F4F0983555694c574) |
 
-**Pending:** writing and reading back the agent records and the three audit records on these names.
+**Pending:** the agent-written records `agent-endpoint[mcp]` and `agent-endpoint[a2a]` (no seller is served at a real URL yet; written by the agent's own key), the ENSIP-25 ERC-8004 registration link (D's script doesn't write it; it needs `ens:setup grant-text` first), and the three audit records (written by the auditor when it publishes a statement).
 
 #### Sepolia demo run (PRD 10), 2026-12-05
 
@@ -308,7 +308,7 @@ pnpm --filter @nocap/dashboard dev                          # NOCAP_AGENT_NAMES=
 5. One linked buyer's evidence path opens on the explorer. "Re-run" reproduces the published statement byte for byte.
 6. A slash goes through the Bloxchain time-lock: an early approval and a wrong-role request revert on-chain, then the EXECUTOR approves after the lock.
 
-Done so far: step 2 on both chains (approve and reject), and the ERC-8004 feedback in step 3. ENS parent and the weatherbot/newsbot subnames are deployed. Pending: ENS records read back, the Sepolia scenario run and statement, the slash, and the public dashboard URL.
+Done so far: step 2 on both chains (approve and reject), and the ERC-8004 feedback in step 3. ENS parent and the weatherbot/newsbot subnames are deployed, and `agent-context`, `nocap.refund-terms` and `nocap.enc-pubkey` read back on both, and both agents have ERC-8004 ids. Pending: the endpoint records and the ENSIP-25 link, the Sepolia scenario run and statement, the slash, and the public dashboard URL.
 
 ## Trust assumptions (TRD 15)
 
@@ -321,25 +321,6 @@ Done so far: step 2 on both chains (approve and reject), and the ERC-8004 feedba
 - **Auditor:** publishes statements, but anyone can re-run them and get the same bytes.
 - **Hub list and seed list:** public and versioned. The seed list changes only through governance.
 - **Independence:** NoCap proves links, never their absence. An exchange-funded faker with a bought aged identity passes as independent until a later link is found, and then the seller's stake can be slashed.
-
-## Prize checklists
-
-**ParticleCS (Bloxchain)**
-- [x] Governed account from the official factory and catalog, latest public `@bloxchain/contracts` and `@bloxchain/sdk`
-- [x] Repo with setup, architecture and explorer links (this file)
-- [x] Root [`FEEDBACK.md`](FEEDBACK.md)
-- [ ] Account frozen after setup (freeze requested, txId 4; approval pending)
-- [ ] Allowed and rejected actions on-chain, and the 2–4 minute video (pending)
-- [ ] **TODO (human): Bloxchain Builder Feedback Form completed with the repo URL and the FEEDBACK.md link. Not done yet; tick this only once it is submitted.**
-
-**Tachi**
-- [x] Escrow, test ERC-20 and ERC-8004 registries on Bitcoin Signet, with explorer links
-- [x] End-to-end flow: register two agents, discover by capability, hire, deliver, approve one job, reject one, record feedback
-
-**ENS**
-- [ ] Subnames under `nocap.eth` that resolve, with the records above (subnames deployed; records not yet verified)
-- [ ] Audit records writable only by the auditor (Enhanced Access Control; design in [`docs/ens-notes.md`](docs/ens-notes.md))
-- [ ] Public live demo URL (pending)
 
 ## Further reading
 

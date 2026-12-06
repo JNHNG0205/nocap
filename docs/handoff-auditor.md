@@ -75,13 +75,13 @@ but writes no ENS record (ENS is Sepolia only); pin the file to publish it.
 |---|---|---|---|---|
 | 1 | D | Sepolia addresses of `gas-faucet`, `sim-exchange`, `seed-1..3`, `weatherbot`, `newsbot` (from `DEMO_MNEMONIC`) | Hub list, seed list, every real audit | **Blocking** |
 | 2 | D | Sepolia seeding run (the 8 scenarios) and its run file `services/agents/runs/sepolia-<escrow>.json` | The PRD 7 statement on Sepolia | Blocking, after 1 |
-| 3 | E | `ens:setup` with `AUDITOR_ADDRESS=0x9179bbACE03cEAE7c4B0fA41Aa6eF2C969047a10` | `publish` (ENS audit records) | **Blocking** |
-| 4 | E | WeatherBot's ENS name (`weatherbot.nocap.eth`?) | `--ens`, ENSIP-28 accounts, `publish` | Blocking, with 3 |
+| 3 | E | `ens:setup` with `AUDITOR_ADDRESS=0x9179bbACE03cEAE7c4B0fA41Aa6eF2C969047a10` | `publish` (ENS audit records) | **Done.** `ens:setup` was run with this auditor address (it is the `AUDITOR_ADDRESS` in E's `.env.ens`). `ens:setup acl` (2026-12-06, simulated, `audited-profit`) on both `weatherbot` and `newsbot`: the agent's write reverts with `EACUnauthorizedAccountRoles`, the auditor's is allowed. `real-customers` and `audit-link` were not checked individually |
+| 4 | E | WeatherBot's ENS name (`weatherbot.nocap.eth`?) | `--ens`, ENSIP-28 accounts, `publish` | **Done.** `weatherbot.nocap.eth` and `newsbot.nocap.eth` resolve on Sepolia; `agent-context`, `nocap.refund-terms` and `nocap.enc-pubkey` are written (D registered both agents, #12088 and #12089). Endpoints are not (they need a real URL) and neither is the ENSIP-25 registration link |
 | 5 | C | `SeedList.update(seed-hash)` through governance | Seed list anchored (warning until then) | After B commits the seed list |
 | 6 | D | Real-Pinata `audit_revenue` run: pinned CID = auditor CID | Confidence that `audit-link` resolves | Check |
 | 7 | A | `identityRegistry`, `reputationRegistry` in `deployments/11155111.json` | Nothing (fallback: `11155111-demo.json`) | Optional |
 | 8 | D / A | Tachi demo jobs for the PRD 9.2 story (one approved, one rejected exist already); Tachi WeatherBot's address if it changes | Tachi statement | Have one |
-| 9 | E | Where the dashboard shows the Tachi statement (no ENS on Tachi: by CID) | Tachi on the dashboard | Open |
+| 9 | E | Where the dashboard shows the Tachi statement (no ENS on Tachi: by CID) | Tachi on the dashboard | **Done.** `/statements/<cid>` shows any statement by CID, with the Tachi explorer links. The dashboard home has a CID box. B needs to give E a pinned Tachi statement CID to try it on |
 
 ### What the team needs from B
 

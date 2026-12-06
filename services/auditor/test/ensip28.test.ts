@@ -1,11 +1,12 @@
 /** ENSIP-28 owned accounts (TRD 6.2): only accounts with a valid, unexpired consent join the seller group. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { concat, encodeAbiParameters, pad, type Hex } from "viem";
+import { concat, decodeFunctionData, encodeAbiParameters, pad, parseAbi, type Hex, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { namehash } from "viem/ens";
 import type { Address } from "@nocap/shared";
-import { declaredAccounts, type OwnedAccountsReader } from "../src/ens.ts";
+import { dnsEncode } from "@nocap/shared/ens";
+import { declaredAccounts, ensReader, type OwnedAccountsReader } from "../src/ens.ts";
 
 const NAME = "weatherbot.nocap.eth";
 const CHAIN = 11155111;
@@ -71,4 +72,20 @@ test("ENSIP-28: contract accounts verify through ERC-1271 only", async () => {
 test("ENSIP-28: no list or a malformed list declares nothing", async () => {
   assert.deepEqual(await declaredAccounts(reader({}), NAME, CHAIN, CHAIN, NOW), []);
   assert.deepEqual(await declaredAccounts(reader({ [`accounts[${CHAIN}]`]: "0x1234" }), NAME, CHAIN, CHAIN, NOW), []);
+});
+
+test("ENSv2: data records are read through resolve(name, call) at the audited block, never data() directly", async () => {
+  const record = "0xabcd";
+  const client = {
+    getEnsResolver: async () => "0x00000000000000000000000000000000000000cc",
+    readContract: async (c: { functionName: string; args: [Hex, Hex]; blockNumber: bigint }) => {
+      assert.equal(c.functionName, "resolve"); // PermissionedResolver reverts on a direct data() call
+      assert.equal(c.blockNumber, 123n);
+      assert.equal(c.args[0], dnsEncode(NAME));
+      const inner = decodeFunctionData({ abi: parseAbi(["function data(bytes32 node, string key) view returns (bytes)"]), data: c.args[1] });
+      assert.deepEqual(inner.args, [namehash(NAME), "accounts[11155111]"]);
+      return encodeAbiParameters([{ type: "bytes" }], [record]);
+    },
+  } as unknown as PublicClient;
+  assert.equal(await (await ensReader(client, NAME, 123)).data("accounts[11155111]"), record);
 });
