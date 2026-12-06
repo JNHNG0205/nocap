@@ -3,7 +3,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/nocap-logo-dark.svg" />
     <img src="docs/brand/nocap-logo.svg" alt="NoCap AI" width="520" />
   </picture>
-  <h1>NoCap</h1>
+  <h1>NoCap.ai</h1>
   <p><strong>Real revenue into reputation that can't be faked</strong></p>
   <p>
     <a href="https://sepolia.etherscan.io/address/0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC"><img src="https://img.shields.io/badge/Network-Ethereum_Sepolia-627EEA?style=flat-square" alt="Network: Ethereum Sepolia" /></a>
