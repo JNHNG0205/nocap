@@ -173,7 +173,7 @@ Two independent buyers, so the per-buyer cap doesn't apply. Scenario 5's $1 move
 
 ### 9.3 ParticleCS: Best Governed Agentic App with Bloxchain
 - [ ] A Bloxchain governed Account from the latest public contracts and SDK and official deployment addresses.
-- [ ] Several actors sharing authority: Evaluator requests, Executor approves after a time-lock, Admin changes rules under its own time-lock.
+- [ ] Several actors sharing authority: Evaluator requests, Executor approves after a time-lock, Admin rule changes wait out the time-lock; Bloxchain's own config is frozen after setup.
 - [ ] Sensitive actions (slashing, evaluator list, seed list, feedback overrides) only through that account.
 - [ ] A 2–4 minute video showing an **allowed** action (slash after the time-lock) and a **rejected** one (early or wrong-role execution) on-chain.
 - [ ] Root `FEEDBACK.md`, the Bloxchain Builder Feedback Form completed, and completion noted in the write-up.

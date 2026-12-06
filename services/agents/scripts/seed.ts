@@ -28,9 +28,18 @@ import {
 } from 'viem'
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from 'viem/accounts'
 import { foundry, sepolia } from 'viem/chains'
-import { fetchDelivery, fsIpfs, pinataIpfs, postJobRequest, readJob, type ToolContext } from '@nocap/agent-tools'
+import {
+  fetchDelivery,
+  fsIpfs,
+  generateEncryptionKeyPair,
+  pinataIpfs,
+  postJobRequest,
+  readJob,
+  specHash as computeSpecHash,
+  type DisputeReveal,
+  type ToolContext,
+} from '@nocap/agent-tools'
 import { CHAIN_IDS, loadAddresses, type Addresses, type Chain } from '@nocap/shared/addresses'
-import { computeSpecHash, generateEncryptionKeyPair, type DisputeReveal } from '@nocap/shared/delivery'
 import { escrowAbi, JobState, mockUsdcAbi } from '@nocap/shared/escrow'
 import { deployLocal } from '../src/deploy-local.js'
 import { produceHeadlines, newsAgentContext } from '../src/newsbot.js'

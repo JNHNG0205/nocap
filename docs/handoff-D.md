@@ -4,6 +4,8 @@ Each section is self-contained so it can be pasted into chat. Owner of this file
 
 ## For A and C: one delivery format (`@nocap/shared/delivery`)
 
+> **Superseded Dec 6:** D adopted C's format (`docs/role-c-technical.md` §3.1–3.2). See `docs/handoff-agents.md`.
+
 A's handoff gives D the encryption format. `packages/shared` is the only delivery format from now on
 (spec: `packages/shared/ENCRYPTION.md`, test vectors: `packages/shared/test-vectors/delivery-v1.json`).
 

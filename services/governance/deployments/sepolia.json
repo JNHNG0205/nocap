@@ -1,0 +1,38 @@
+{
+  "txs": [
+    {
+      "action": "mint",
+      "hash": "0xbd162a855519a60ec06f6fb5f99150fef9b4aa5ea88002b11534c9c99ac4a34f",
+      "explorer": "https://sepolia.etherscan.io/tx/0xbd162a855519a60ec06f6fb5f99150fef9b4aa5ea88002b11534c9c99ac4a34f"
+    },
+    {
+      "action": "configure:guard-batch",
+      "hash": "0x3a88b692c28a1ecedeb883b8612f6a452be0454edffe03340ab7efdd54e722bf",
+      "explorer": "https://sepolia.etherscan.io/tx/0x3a88b692c28a1ecedeb883b8612f6a452be0454edffe03340ab7efdd54e722bf"
+    },
+    {
+      "action": "configure:role-batch",
+      "hash": "0x7e7a06cf3fb97cb528201c9405f9fbe7d2e7f45668f090e98c09665671f3be54",
+      "explorer": "https://sepolia.etherscan.io/tx/0x7e7a06cf3fb97cb528201c9405f9fbe7d2e7f45668f090e98c09665671f3be54"
+    },
+    {
+      "action": "freeze-request",
+      "txId": "4"
+    }
+  ],
+  "account": "0x726aeff7dc7BB547723a1234922E5C25E3CA7F63",
+  "owner": "0xbb8a638F95EFFF2DD780fC9988D18EC50f9d1952",
+  "broadcaster": "0xbd498576fD0C434C8B25507bbe51cddE49979Fe2",
+  "recovery": "0xAcC973e24E1a5D34061e5bD94801cf658cb6fCD3",
+  "targets": {
+    "sellerStake": "0xD3d9689C91AE2f54008631371Eed5809C9541316",
+    "evaluatorRegistry": "0xB5B576E274951eC482254b32f3Fe7AF70614a222",
+    "seedList": "0xe5543d96cad0Ec3a4525AaB1171cA4415C594465",
+    "feedback": "0xC15e49cF4AEa933621376aE22950Be5FA90E9073"
+  },
+  "roles": {
+    "evaluator": "0x4E415b37B95C82BBc0Fd70bFF5A599002DA61E34",
+    "admin": "0x68FCFAC71799A8BC77b864CAc112e3C4245ADB6c",
+    "executor": "0x75390975dC4Be9F7cE34A56305823407679937d2"
+  }
+}

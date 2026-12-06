@@ -14,7 +14,7 @@ Everything is on branch `jm`, one commit per change, each citing TRD sections. D
 
 | Part | What it does | State |
 | --- | --- | --- |
-| `packages/shared/delivery` | Encrypted delivery and spec hash (TRD 3.2, 4.1–4.3). The only delivery format | Done, test vectors in `packages/shared/test-vectors/` |
+| `agent-tools/src/delivery.ts` | Seal and open deliveries in C's format (TRD 3.2, 4.1–4.3) | Done, matches C's vectors |
 | `packages/shared/escrow` | A's Escrow and MockUSDC ABIs, generated from `contracts/out` | Done, a test fails when it is stale |
 | `packages/shared/addresses` | Reads `contracts/deployments/<chainId>.json` | Done, fails loudly naming the file |
 | `packages/agent-tools` | hire, deliver, fetch, confirm, request evaluation, refund (TRD 10); IPFS stores | Done. `register_agent`, `discover_agents` (E) and `audit_revenue`, `rerun_audit` (B) are placeholders that throw |
@@ -41,19 +41,13 @@ Everything is on branch `jm`, one commit per change, each citing TRD sections. D
 
 ## Delivery format
 
-`@nocap/shared/delivery` is the one format (spec: `packages/shared/ENCRYPTION.md`). It uses the same primitives
-as A's first version in `contracts/tachi/delivery.ts` (X25519, HKDF-SHA256 with info `nocap-delivery-v1`,
-XChaCha20-Poly1305), with three differences:
+**Superseded on Dec 6:** D adopted C's format, the one C's live evaluator checks. Spec: `docs/role-c-technical.md`
+§3.1–3.2; code: `@nocap/shared` (`src/crypto/`). D's old `@nocap/shared/delivery` and `ENCRYPTION.md` are removed.
+D keeps only the randomness around it in `packages/agent-tools/src/delivery.ts` (`generateEncryptionKeyPair`,
+`sealDelivery`, `openDelivery`, `revealCiphertextHash`), tested against C's vectors byte for byte.
 
-| | `contracts/tachi/delivery.ts` | `@nocap/shared/delivery` | Why |
-| --- | --- | --- | --- |
-| specHash | `keccak256(request ‖ agentContext)` | `keccak256(abi.encode("nocap-spec-v1", request, agentContext))` | Raw joining has no boundary: `("ab","c")` and `("a","bc")` hash the same |
-| Version byte | none | `0x01` first | Unknown formats are rejected instead of decrypted as garbage |
-| AEAD associated data | none | `abi.encode(chainId, escrow, jobId)` | Ties a ciphertext to one job; otherwise a seller can reuse one blob for several jobs and still pass the evaluator's check |
-
-**Ask (A, C):** `contracts/tachi/delivery.ts` should import `@nocap/shared/delivery` or be removed. C's evaluator
-uses `computeSpecHash` and `reencryptForVerification`, taking `buyerEncKey`, `chainId`, `escrow` and `jobId`
-from the chain, never from the reveal.
+The dispute reveal is the body C's `POST /reveal` takes: `{ chainId, escrow, jobId, request, agentContext,
+deliverable, ephPriv, nonce }`, `chainId` and `jobId` as decimal strings.
 
 ## Seller agents
 
@@ -88,7 +82,7 @@ from the chain, never from the reveal.
   seed sellers) for `config/hub-list.json` and `config/seed-list.json` once the demo mnemonic is chosen.
 
 ### C: Evaluator and Bloxchain
-- **Use:** `@nocap/shared/delivery` for integrity checks; reveals arrive at `POST <EVALUATOR_URL>/reveal`.
+- **Use:** reveals arrive at `POST <EVALUATOR_URL>/reveal` in your body shape.
   Reply 2xx only once the reveal is stored.
 - **Watch out:** decide jobs assigned to other evaluators after their `evalDeadline` (until `finalDeadline`);
   otherwise they refund to the buyer. Keep every reveal, not only your own.
@@ -131,9 +125,9 @@ From the repo root unless a step says otherwise. Foundry: `export PATH="$HOME/.f
 
 ## Open decisions
 
-- [ ] **C:** confirm `POST /reveal` with the `DisputeReveal` JSON, or name another shape.
+- [x] **C:** `POST /reveal` confirmed; D sends C's body shape.
 - [ ] **A, C:** governance handover, add C's evaluator, remove A's two test evaluators.
-- [ ] **A:** `contracts/tachi/delivery.ts` imports `@nocap/shared/delivery` or is removed.
+- [x] **D:** one delivery format: D adopted C's (Dec 6).
 - [ ] **D:** choose the demo mnemonic, send B the stable addresses, test Pinata with the real JWT.
 - [ ] **Team:** who marks a seller as audited (shorter confirm window, TRD 3.5). The watcher works from each
       job's `confirmDeadline`, but `evaluateWhenSecondsLeft` must stay below the shorter window.

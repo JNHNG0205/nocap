@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
-import { claimRefund, confirmDelivery, deliver, hireAgent, readJob } from '@nocap/agent-tools'
-import { generateEncryptionKeyPair } from '@nocap/shared/delivery'
+import { claimRefund, confirmDelivery, deliver, generateEncryptionKeyPair, hireAgent, readJob } from '@nocap/agent-tools'
 import type { Hex } from 'viem'
 import { JobState } from '@nocap/shared/escrow'
 import { setup, usd } from './setup.js'

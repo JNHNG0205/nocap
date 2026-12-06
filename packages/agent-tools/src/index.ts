@@ -1,10 +1,5 @@
 // Agent tools (TRD 10). D owns hire/deliver/confirm/request-evaluation/refund; the rest wrap teammates' work.
-import {
-  computeSpecHash,
-  decryptDelivery,
-  encryptDelivery,
-  type JobRef,
-} from '@nocap/shared/delivery'
+import { openDelivery, sealDelivery, specHash as computeSpecHash, type JobRef } from './delivery.js'
 import { escrowAbi, JobState } from '@nocap/shared/escrow'
 import type { Addresses } from '@nocap/shared/addresses'
 import {
@@ -27,6 +22,7 @@ import {
 import type { Ipfs } from './ipfs.js'
 
 export { fsIpfs, memoryIpfs, pinataIpfs, type Ipfs, type PinataOptions } from './ipfs.js'
+export * from './delivery.js'
 
 export type ToolContext = {
   client: PublicClient
@@ -185,16 +181,16 @@ export async function postJobRequest(endpoint: string, jobId: bigint, request: s
 
 /**
  * deliver: encrypt to the buyer's key, upload, call submit (TRD 4.1). Store the returned
- * ephSk and nonce: they are the dispute reveal (TRD 4.2).
+ * ephPriv and nonce: they are the dispute reveal (TRD 4.2).
  */
 export async function deliver(ctx: ToolContext, input: { jobId: bigint; content: string }) {
   const job = await readJob(ctx, input.jobId)
   if (job.state !== JobState.Funded) throw new Error(`job ${input.jobId} is not Funded (state ${JobState[job.state]})`)
   if (job.seller.toLowerCase() !== ctx.wallet.account.address.toLowerCase()) throw new Error(`job ${input.jobId}: not the seller`)
-  const enc = encryptDelivery(input.content, job.buyerEncKey, jobRef(ctx, input.jobId))
+  const enc = sealDelivery(input.content, job.buyerEncKey, jobRef(ctx, input.jobId))
   const cid = await ctx.ipfs.add(enc.blob)
   const receipt = await send(ctx, 'submit', [input.jobId, cid, enc.ciphertextHash])
-  return { cid, ciphertextHash: enc.ciphertextHash, ephSk: enc.ephSk, nonce: enc.nonce, txHash: receipt.transactionHash }
+  return { cid, ciphertextHash: enc.ciphertextHash, ephPriv: enc.ephPriv, nonce: enc.nonce, txHash: receipt.transactionHash }
 }
 
 /** Fetch, check the on-chain hash, decrypt. Doesn't confirm. */
@@ -203,7 +199,7 @@ export async function fetchDelivery(ctx: ToolContext, input: { jobId: bigint; bu
   if (!job.deliveryCid) throw new Error(`job ${input.jobId} has no delivery`)
   const blob = await ctx.ipfs.get(job.deliveryCid)
   if (keccak256(blob) !== job.ciphertextHash) throw new Error(`job ${input.jobId}: delivery does not match ciphertextHash`)
-  return decryptDelivery(blob, input.buyerSk, jobRef(ctx, input.jobId))
+  return openDelivery(blob, input.buyerSk, jobRef(ctx, input.jobId))
 }
 
 /** confirm_delivery: decrypt, check, call confirm (TRD 10). */

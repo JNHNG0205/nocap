@@ -4,8 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { fetchDelivery, hireAgent, readJob } from '@nocap/agent-tools'
-import { computeSpecHash, generateEncryptionKeyPair, reencryptForVerification, type DisputeReveal } from '@nocap/shared/delivery'
+import { fetchDelivery, generateEncryptionKeyPair, hireAgent, readJob, revealCiphertextHash, specHash as computeSpecHash, type DisputeReveal } from '@nocap/agent-tools'
 import { escrowAbi, JobState } from '@nocap/shared/escrow'
 import { createSeller } from '../src/seller.js'
 import { produceForecast, weatherAgentContext } from '../src/weatherbot.js'
@@ -80,10 +79,10 @@ test('buyer never confirms: the watcher requests evaluation before confirmDeadli
   await bot.watchOnce() // hands the reveal over once
   await bot.watchOnce()
   assert.equal(reveals.length, 1)
-  // The evaluator's TRD 4.2 checks pass on the reveal.
-  const ref = { chainId: env.addresses.chainId, escrow: env.addresses.escrow, jobId }
+  // The evaluator's TRD 4.2 checks pass on the reveal, and it names this deployment and job.
+  assert.deepEqual([reveals[0].chainId, reveals[0].escrow, reveals[0].jobId], [env.addresses.chainId, env.addresses.escrow, jobId])
   assert.equal(computeSpecHash(reveals[0].request, reveals[0].agentContext), job.specHash)
-  assert.equal(reencryptForVerification(reveals[0], job.buyerEncKey, ref).ciphertextHash, job.ciphertextHash)
+  assert.equal(revealCiphertextHash(reveals[0], job.buyerEncKey), job.ciphertextHash)
 })
 
 test('seller refuses a request that does not match specHash, and leaves the job Funded', async () => {

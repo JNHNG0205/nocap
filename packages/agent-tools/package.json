@@ -6,7 +6,8 @@
   "dependencies": {
     "@nocap/shared": "workspace:*",
     "viem": "^2.58.8",
-    "@noble/hashes": "^2.4.0"
+    "@noble/hashes": "^2.4.0",
+    "@noble/curves": "^2.4.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

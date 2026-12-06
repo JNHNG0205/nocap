@@ -7,8 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createServer, type Server } from 'node:http'
-import { deliver, readJob, requestEvaluation, type ToolContext } from '@nocap/agent-tools'
-import { computeSpecHash, type DisputeReveal } from '@nocap/shared/delivery'
+import { deliver, readJob, requestEvaluation, specHash, type DisputeReveal, type ToolContext } from '@nocap/agent-tools'
 import { JobState } from '@nocap/shared/escrow'
 
 export type SellerConfig = {
@@ -29,7 +28,7 @@ export type SellerConfig = {
   log?: (msg: string) => void
 }
 
-type Delivered = Omit<DisputeReveal, 'jobId'> & { cid: string; status: 'submitted' | 'evaluation-requested' | 'revealed' | 'settled' }
+type Delivered = Omit<DisputeReveal, 'chainId' | 'escrow' | 'jobId'> & { cid: string; status: 'submitted' | 'evaluation-requested' | 'revealed' | 'settled' }
 type SellerState = Record<string, Delivered>
 
 export class RefusedError extends Error {}
@@ -52,11 +51,11 @@ export function createSeller(cfg: SellerConfig) {
     if (job.seller.toLowerCase() !== me) throw new RefusedError(`job ${jobId} is not for ${cfg.name}`)
     if (job.state !== JobState.Funded) throw new RefusedError(`job ${jobId} is not Funded`)
     if (job.amount < cfg.price) throw new RefusedError(`job ${jobId} pays ${job.amount}, price is ${cfg.price}`)
-    if (computeSpecHash(request, cfg.agentContext) !== job.specHash) throw new RefusedError(`job ${jobId}: request does not match specHash`)
+    if (specHash(request, cfg.agentContext) !== job.specHash) throw new RefusedError(`job ${jobId}: request does not match specHash`)
     const deliverable = await cfg.produce(request)
     const d = await deliver(cfg.ctx, { jobId, content: deliverable })
     const s = load()
-    s[jobId.toString()] = { request, agentContext: cfg.agentContext, deliverable, ephSk: d.ephSk, nonce: d.nonce, cid: d.cid, status: 'submitted' }
+    s[jobId.toString()] = { request, agentContext: cfg.agentContext, deliverable, ephPriv: d.ephPriv, nonce: d.nonce, cid: d.cid, status: 'submitted' }
     save(s)
     log(`delivered job ${jobId} (${d.cid})`)
     return { jobId: jobId.toString(), cid: d.cid, txHash: d.txHash }
@@ -84,7 +83,7 @@ export function createSeller(cfg: SellerConfig) {
       if (job.state === JobState.UnderEvaluation && d.status === 'evaluation-requested') {
         const { cid: _cid, status: _status, ...reveal } = d
         try {
-          await cfg.sendReveal({ jobId, ...reveal })
+          await cfg.sendReveal({ chainId: cfg.ctx.addresses.chainId, escrow: cfg.ctx.addresses.escrow, jobId, ...reveal })
           d.status = 'revealed' // sent once
           save(s)
         } catch (e) {
@@ -146,8 +145,8 @@ export function createSeller(cfg: SellerConfig) {
 }
 
 /**
- * sendReveal for C's evaluator: POST <evaluatorUrl>/reveal with the DisputeReveal as JSON, jobId as a
- * decimal string (proposal in docs/handoff-D.md; TRD 4.2 leaves the transport open). The reveal holds
+ * sendReveal for C's evaluator: POST <evaluatorUrl>/reveal with the DisputeReveal as JSON, chainId and
+ * jobId as decimal strings (C's services/evaluator/src/server.ts; TRD 4.2 leaves the transport open). The reveal holds
  * the ephemeral key that decrypts the delivery, so only HTTPS, or plain HTTP to this machine.
  * Throws on a non-2xx reply; the watcher retries on its next pass.
  */
@@ -161,7 +160,7 @@ export function postReveal(evaluatorUrl: string) {
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...reveal, jobId: reveal.jobId.toString() }),
+      body: JSON.stringify({ ...reveal, chainId: reveal.chainId.toString(), jobId: reveal.jobId.toString() }),
       signal: AbortSignal.timeout(30_000),
     })
     if (!res.ok) throw new Error(`evaluator refused the reveal for job ${reveal.jobId}: HTTP ${res.status} ${await res.text().catch(() => '')}`)
