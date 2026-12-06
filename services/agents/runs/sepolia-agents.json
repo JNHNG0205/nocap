@@ -1,0 +1,22 @@
+{
+  "weatherbot": {
+    "address": "0xB65Aaf484bEbbbEf895F701D081Efd24BEa9C5C8",
+    "ens": "weatherbot.nocap.eth",
+    "agentId": "12088",
+    "agentURI": "ipfs://bafkreic4ovtmz5w6hddunwmxuzlkprgg6y25axyefkiaeo5w5fdskk6uli",
+    "registerTx": "0xfca4ef52c65d8df5a7edf62def0175b5e7bd1efe51692d4f4e6c419b1d9fafb7",
+    "ensTx": "0x8e74abda164ab44c676a6b379dd82fd777342d62f09b095282268814db2c4561",
+    "encPubkey": "0x5b4e9c4f7f22cdbf9b2093ad1983425295e79c3b7ca8d4adcdce88371bc28b2e",
+    "agentRegistry": "eip155:11155111:0x8004A818BFB912233c491871b3d84c89A494BD9e"
+  },
+  "newsbot": {
+    "address": "0xCeA51dC25F9A26e389B1507849Bd6B913a7150C6",
+    "ens": "newsbot.nocap.eth",
+    "agentId": "12089",
+    "agentURI": "ipfs://bafkreibeiogzvsnzy4f645l26wsb4nqisqlncturq3iuxqjmr4s7yjqhzy",
+    "registerTx": "0x044a3d5ce318a68a8b5783a70a0f39e4cadf9143758e4a24534a41b0e537669a",
+    "ensTx": "0x4f5025a7745a2ba570b4a5283f288b60df5e3888edb2047ac155d3a5d39f16c3",
+    "encPubkey": "0x4a51335f1b9e3f1796a60608dc8cdae08748198f988455eeb9760b4e34a2e90f",
+    "agentRegistry": "eip155:11155111:0x8004A818BFB912233c491871b3d84c89A494BD9e"
+  }
+}
