@@ -322,25 +322,6 @@ Done so far: step 2 on both chains (approve and reject), and the ERC-8004 feedba
 - **Hub list and seed list:** public and versioned. The seed list changes only through governance.
 - **Independence:** NoCap proves links, never their absence. An exchange-funded faker with a bought aged identity passes as independent until a later link is found, and then the seller's stake can be slashed.
 
-## Prize checklists
-
-**ParticleCS (Bloxchain)**
-- [x] Governed account from the official factory and catalog, latest public `@bloxchain/contracts` and `@bloxchain/sdk`
-- [x] Repo with setup, architecture and explorer links (this file)
-- [x] Root [`FEEDBACK.md`](FEEDBACK.md)
-- [ ] Account frozen after setup (freeze requested, txId 4; approval pending)
-- [ ] Allowed and rejected actions on-chain, and the 2–4 minute video (pending)
-- [ ] **TODO (human): Bloxchain Builder Feedback Form completed with the repo URL and the FEEDBACK.md link. Not done yet; tick this only once it is submitted.**
-
-**Tachi**
-- [x] Escrow, test ERC-20 and ERC-8004 registries on Bitcoin Signet, with explorer links
-- [x] End-to-end flow: register two agents, discover by capability, hire, deliver, approve one job, reject one, record feedback
-
-**ENS**
-- [ ] Subnames under `nocap.eth` that resolve, with the records above (both names resolve and `agent-context` reads back; endpoints, refund terms, `nocap.enc-pubkey` and audit records still empty)
-- [ ] Audit records writable only by the auditor (Enhanced Access Control; design in [`docs/ens-notes.md`](docs/ens-notes.md))
-- [ ] Public live demo URL (pending)
-
 ## Further reading
 
 - [`docs/NoCap-PRD_1.md`](docs/NoCap-PRD_1.md): product, scenarios, prize checklists (§9), demo success criteria (§10)
