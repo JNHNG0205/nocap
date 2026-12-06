@@ -9,7 +9,8 @@ import { promisify } from 'node:util'
 import { AGENT_TEXT_KEYS, AUDIT_TEXT_KEYS, parseAgentContext, type AgentContext } from '@nocap/shared/ens/keys'
 import { buildSetTextTx, readTextRecords } from '@nocap/shared/ens/text'
 import { normalize } from 'viem/ens'
-import { parseAbi, parseEventLogs, toBytes, toHex, type Address, type Hex, type PublicClient } from 'viem'
+import { erc20Abi, parseAbi, parseEventLogs, toBytes, toHex, type Address, type Hex, type PublicClient } from 'viem'
+import { sellerStakeAbi } from '@nocap/shared'
 import { generateEncryptionKeyPair } from './delivery.js'
 import type { ToolContext } from './index.js'
 
@@ -168,4 +169,29 @@ export async function rerunAudit(ctx: Pick<ToolContext, 'ipfs'>, input: { cid: s
   writeFileSync(file, bytes)
   const { stdout, failed } = await auditorCli(['rerun', file])
   return { match: !failed && /^MATCH /m.test(stdout), report: stdout.trim() }
+}
+
+/**
+ * Seller stake (PRD 6.7, TRD 9.4), role C's SellerStake: approve its token, then `stake(amount)` from the
+ * seller's own wallet. The token is read from the contract. Sepolia's SellerStake is "SellerStake" in
+ * contracts/deployments/11155111.json. Withdrawal is two-step and waits out open challenges.
+ */
+export async function stakeSeller(ctx: Pick<ToolContext, 'client' | 'wallet'>, input: { sellerStake: Address; amount: bigint }) {
+  if (input.amount <= 0n) throw new Error('stake amount must be positive')
+  const me = ctx.wallet.account.address
+  const token = await ctx.client.readContract({ address: input.sellerStake, abi: sellerStakeAbi, functionName: 'token' })
+  const balance = await ctx.client.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [me] })
+  if (balance < input.amount) throw new Error(`${me} holds ${balance} of token ${token}, needs ${input.amount} to stake`)
+  let approveTx: Hex | undefined
+  if ((await ctx.client.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [me, input.sellerStake] })) < input.amount) {
+    approveTx = await ctx.wallet.writeContract({ address: token, abi: erc20Abi, functionName: 'approve', args: [input.sellerStake, input.amount] })
+    if ((await ctx.client.waitForTransactionReceipt({ hash: approveTx })).status !== 'success') throw new Error(`approve reverted: ${approveTx}`)
+  }
+  const { request } = await ctx.client.simulateContract({ address: input.sellerStake, abi: sellerStakeAbi, functionName: 'stake', args: [input.amount], account: ctx.wallet.account })
+  const stakeTx = await ctx.wallet.writeContract(request as never)
+  const r = await ctx.client.waitForTransactionReceipt({ hash: stakeTx })
+  if (r.status !== 'success') throw new Error(`stake reverted: ${stakeTx}`)
+  const [staked] = parseEventLogs({ abi: sellerStakeAbi, eventName: 'Staked', logs: r.logs })
+  if (!staked) throw new Error('stake: no Staked event')
+  return { stakeTx, approveTx, newStake: staked.args.newStake }
 }

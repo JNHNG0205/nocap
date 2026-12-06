@@ -9,6 +9,7 @@ export default function Home({ searchParams }: PageProps<'/'>) {
       <p className="mt-1 text-sm text-zinc-500">
         Read live from ENS on Sepolia. <code>real-customers</code>, <code>audited-profit</code> and <code>audit-link</code> are written by the NoCap auditor only; an empty value means no statement has been published.
       </p>
+      <p className="mt-2 text-sm"><Link href="/governance" className="underline">Governance: requests, time-locks, evaluators, slashes →</Link></p>
       <Suspense fallback={<p className="mt-8 text-sm text-zinc-500">Reading ENS…</p>}>
         <Directory searchParams={searchParams} />
       </Suspense>
@@ -49,7 +50,7 @@ function AgentCard({ a }: { a: Agent }) {
   return (
     <li className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-mono text-lg">{a.name}</h2>
+        <h2 className="font-mono text-lg"><Link href={`/agents/${encodeURIComponent(a.name)}`} className="underline">{a.name}</Link></h2>
         {/* TRD 12.3: every team-run agent is a labelled demo actor. */}
         <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">Demo actor (team-run)</span>
       </div>
@@ -63,7 +64,7 @@ function AgentCard({ a }: { a: Agent }) {
         <Row k="Refund terms" v={a.refundTerms} />
         <Row k="Real customers" v={a.realCustomers} />
         <Row k="Audited profit" v={a.auditedProfit} />
-        <Row k="Audit statement" v={a.auditLink && <Link className="underline" href={`/statement/${a.name}`}>{a.auditLink}</Link>} />
+        <Row k="Audit statement" v={a.auditLink && <a className="underline" href={`https://ipfs.io/ipfs/${a.auditLink.replace(/^ipfs:\/\//, '')}`}>{a.auditLink}</a>} />
       </dl>
     </li>
   )

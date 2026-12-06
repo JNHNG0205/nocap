@@ -47,7 +47,7 @@ export function createSeller(cfg: SellerConfig) {
 
   /** Check the job on-chain, produce, deliver, and keep the reveal. */
   async function handleRequest(jobId: bigint, request: string) {
-    const job = await readJob(cfg.ctx, jobId)
+    const job = await readJob(cfg.ctx, jobId, (j) => j.state === JobState.Funded) // our RPC node may not have the fund yet
     if (job.seller.toLowerCase() !== me) throw new RefusedError(`job ${jobId} is not for ${cfg.name}`)
     if (job.state !== JobState.Funded) throw new RefusedError(`job ${jobId} is not Funded`)
     if (job.amount < cfg.price) throw new RefusedError(`job ${jobId} pays ${job.amount}, price is ${cfg.price}`)

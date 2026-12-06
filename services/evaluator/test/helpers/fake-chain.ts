@@ -10,6 +10,7 @@ import {
 import { privateKeyToAddress } from 'viem/accounts'
 import { escrowAbi, evaluatorRegistryAbi, JobState, TxFailedError, reasonCid, reasonHash, type ChainClient, type IpfsClient, type Log, type LogFilter, type Receipt, type Signer } from '@nocap/shared'
 import type { JobView } from '../../src/types.js'
+import { CONFIRMATIONS } from '../../src/watcher.js'
 
 export type SentTx = { to: Hex | null; fn: 'complete' | 'reject'; jobId: bigint; reasonHash: Hex; from: Hex; ok: boolean }
 
@@ -28,7 +29,10 @@ export class FakeChain implements ChainClient {
   readonly name: 'sepolia' | 'tachi-signet'
   readonly chainId: bigint
   readonly escrow: Hex
+  /** Last block with an event or tx. */
   block = 0n
+  /** Empty blocks mined on top of `block`: latestBlock() = block + this. By default every event is already confirmed. */
+  emptyBlocksOnTop = CONFIRMATIONS
   jobs = new Map<bigint, ChainJob>()
   logs: Log[] = []
   sends: SentTx[] = []
@@ -100,7 +104,7 @@ export class FakeChain implements ChainClient {
   }
 
   async latestBlock() {
-    return this.block
+    return this.block + this.emptyBlocksOnTop
   }
   async getLogs(f: LogFilter) {
     this.logQueries.push({ fromBlock: f.fromBlock, toBlock: f.toBlock, topics: f.topics })

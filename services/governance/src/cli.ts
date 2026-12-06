@@ -1,12 +1,14 @@
-// tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status> [args]
+// tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|challenge|request-slash|attempt|request-call|approve|cancel|status> [args]
 // Keys come only from env (.env at the repo root, gitignored). Writes deployments/<network>.json: addresses, txIds, links. Never keys.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { encodeFunctionData, isAddress, isHex, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { sellerStakeAbi } from '@nocap/shared'
-import { applyPermissionPlan, approveFreeze, assertTargetsDeployed, makeClients, mintAccount, readiness, registryHandover, requestFreeze } from './account.js'
-import { approve, cancel, pending, requestCall } from './actions.js'
+import { sellerStakeAbi, type Statement } from '@nocap/shared'
+import { pinataIpfs } from '@nocap/agent-tools'
+import { applyPermissionPlan, approveFreeze, assertTargetsDeployed, makeClients, mintAccount, readiness, registryHandover, requestFreeze, wrappers } from './account.js'
+import { approve, attemptApprove, attemptRequest, cancel, pending, requestCall, secondsToRelease, type Rejection } from './actions.js'
+import { slashableAmount, submitChallenge } from './challenge.js'
 import { REQUIRED_TARGETS, buildPermissionPlan, type GovernedTargets } from './permissions.js'
 
 const NETWORK = 'sepolia' // governance lives on Sepolia only (TRD 2.1)
@@ -21,7 +23,7 @@ type Deployment = {
   recovery?: Address
   targets?: GovernedTargets
   roles?: { evaluator: Address; admin: Address; executor: Address }
-  txs: { action: string; txId?: string; hash?: Hex; explorer?: string }[]
+  txs: { action: string; txId?: string; hash?: Hex; explorer?: string; note?: string }[]
 }
 
 function env(name: string): string {
@@ -42,12 +44,13 @@ function asAddress(v: string | undefined, what: string): Address {
 
 const load = (): Deployment => (existsSync(DEPLOYMENTS) ? JSON.parse(readFileSync(DEPLOYMENTS, 'utf8')) : { txs: [] })
 const save = (d: Deployment) => writeFileSync(DEPLOYMENTS, JSON.stringify(d, null, 2) + '\n')
-const record = (d: Deployment, action: string, x: { txId?: bigint; hash?: Hex }) => {
-  d.txs.push({ action, txId: x.txId?.toString(), hash: x.hash, explorer: x.hash ? `${EXPLORER}/tx/${x.hash}` : undefined })
+const record = (d: Deployment, action: string, x: { txId?: bigint; hash?: Hex; note?: string }) => {
+  d.txs.push({ action, txId: x.txId?.toString(), hash: x.hash, explorer: x.hash ? `${EXPLORER}/tx/${x.hash}` : undefined, note: x.note })
   save(d)
-  console.log(action, x.txId !== undefined ? `txId=${x.txId}` : '', x.hash ?? '')
+  console.log(action, x.txId !== undefined ? `txId=${x.txId}` : '', x.hash ?? '', x.note ?? '')
 }
 const needAccount = (d: Deployment) => asAddress(d.account, `account in ${DEPLOYMENTS} (run mint first)`)
+const sellerStakeOf = (d: Deployment) => asAddress(d.targets?.sellerStake, 'targets.sellerStake (run configure first)')
 /** key=value args, e.g. sellerStake=0x… evaluator=0x… */
 const kv = (args: string[]) => Object.fromEntries(args.map((a) => a.split('=', 2) as [string, string]))
 
@@ -118,23 +121,60 @@ async function main() {
       await approveFreeze(c, needAccount(d), key('GOV_OWNER_KEY'), BigInt(args[0]))
       record(d, 'freeze-approve', { txId: BigInt(args[0]) })
       break
+    case 'challenge': {
+      // challenge <statement.json> <buyer>  As the hunter (DEMO_HUNTER_KEY): pins the linked buyer's evidence path
+      // (Pinata: PINATA_JWT, PINATA_GATEWAY), then SellerStake.submitLink. Refuses any buyer not "linked" with a path.
+      if (!args[0] || !args[1]) throw new Error('usage: challenge <statement.json> <buyer>')
+      const statement = JSON.parse(readFileSync(args[0], 'utf8')) as Statement
+      const ipfs = pinataIpfs({ jwt: env('PINATA_JWT'), gateway: env('PINATA_GATEWAY') })
+      const r = await submitChallenge(c, key('DEMO_HUNTER_KEY'), sellerStakeOf(d), statement, asAddress(args[1], 'buyer'), ipfs)
+      if (r.approveTx) record(d, 'challenge:approve-bond', { hash: r.approveTx })
+      record(d, 'challenge', { hash: r.hash, note: `challengeId=${r.challengeId} seller=${r.seller} buyer=${r.buyer} fakeAmount=${r.fakeAmount} evidenceCid=${r.evidenceCid}` })
+      break
+    }
     case 'request-slash': {
-      // request-slash <challengeId> <amount>
-      const data = encodeFunctionData({ abi: sellerStakeAbi, functionName: 'executeSlash', args: [BigInt(args[0]), BigInt(args[1])] })
-      const target = asAddress(d.targets?.sellerStake, 'targets.sellerStake (run configure first)')
-      record(d, 'request-slash', { txId: await requestCall(c, needAccount(d), key('GOV_EVALUATOR_KEY'), target, data) })
+      // request-slash <challengeId> [amount]  amount defaults to slashMultiple × fakeAmount (TRD 9.5).
+      const id = BigInt(args[0])
+      const account = needAccount(d)
+      const lock = await wrappers(c, account, key('GOV_EVALUATOR_KEY')).guard.getTimeLockPeriodSec()
+      const amount = args[1] ? BigInt(args[1]) : await slashableAmount(c, sellerStakeOf(d), id, lock)
+      const data = encodeFunctionData({ abi: sellerStakeAbi, functionName: 'executeSlash', args: [id, amount] })
+      record(d, 'request-slash', { ...(await requestCall(c, account, key('GOV_EVALUATOR_KEY'), sellerStakeOf(d), data)), note: `challengeId=${id} amount=${amount}` })
+      break
+    }
+    case 'attempt': {
+      // attempt early-approve <txId> | evaluator-approve <txId> | admin-request <challengeId> <amount>  [gas=5000000]
+      // Each must revert ON CHAIN (TRD 9.6); the tx hash and decoded error are recorded.
+      const [kind, a1, a2] = args
+      const gas = kv(args.filter((x) => x.includes('='))).gas
+      const account = needAccount(d)
+      let r: Rejection
+      if (kind === 'early-approve') {
+        const left = await secondsToRelease(c, account, BigInt(a1), asAddress(d.owner, 'owner'))
+        if (left < 60n) throw new Error(`txId ${a1} releases in ${left}s: too late for an early attempt (it would execute)`)
+        r = await attemptApprove(c, account, key('GOV_EXECUTOR_KEY'), BigInt(a1), gas ? BigInt(gas) : undefined)
+      } else if (kind === 'evaluator-approve') {
+        r = await attemptApprove(c, account, key('GOV_EVALUATOR_KEY'), BigInt(a1), gas ? BigInt(gas) : undefined)
+      } else if (kind === 'admin-request') {
+        const data = encodeFunctionData({ abi: sellerStakeAbi, functionName: 'executeSlash', args: [BigInt(a1), BigInt(a2)] })
+        r = await attemptRequest(c, account, key('GOV_ADMIN_KEY'), sellerStakeOf(d), data, gas ? BigInt(gas) : undefined)
+      } else throw new Error('usage: attempt <early-approve <txId>|evaluator-approve <txId>|admin-request <challengeId> <amount>> [gas=]')
+      record(d, `rejected:${kind}`, { hash: r.hash, note: `${r.errorName} ${JSON.stringify(r.args, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}` })
       break
     }
     case 'request-call': {
       // request-call <evaluator|admin> <target> <calldata>
       const roleKey = { evaluator: 'GOV_EVALUATOR_KEY', admin: 'GOV_ADMIN_KEY' }[args[0]]
       if (!roleKey || !isHex(args[2])) throw new Error('usage: request-call <evaluator|admin> <target> <calldata>')
-      record(d, `request-call:${args[0]}`, { txId: await requestCall(c, needAccount(d), key(roleKey), asAddress(args[1], 'target'), args[2]) })
+      record(d, `request-call:${args[0]}`, await requestCall(c, needAccount(d), key(roleKey), asAddress(args[1], 'target'), args[2]))
       break
     }
-    case 'approve':
-      record(d, 'approve', { txId: BigInt(args[0]), hash: await approve(c, needAccount(d), key('GOV_EXECUTOR_KEY'), BigInt(args[0])) })
+    case 'approve': {
+      // approve <txId> [gas=3000000]  Explicit limit for the approve tx (raised-gas Sepolia).
+      const gas = kv(args.slice(1)).gas
+      record(d, 'approve', { txId: BigInt(args[0]), hash: await approve(c, needAccount(d), key('GOV_EXECUTOR_KEY'), BigInt(args[0]), gas ? BigInt(gas) : undefined) })
       break
+    }
     case 'cancel':
       record(d, 'cancel', { txId: BigInt(args[0]), hash: await cancel(c, needAccount(d), key('GOV_EXECUTOR_KEY'), BigInt(args[0])) })
       break
@@ -145,7 +185,7 @@ async function main() {
       break
     }
     default:
-      throw new Error('usage: tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status>')
+      throw new Error('usage: tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|challenge|request-slash|attempt|request-call|approve|cancel|status>')
   }
 }
 

@@ -1,9 +1,9 @@
 {
-  "version": 3,
+  "version": 4,
   "hubs": [
     { "address": "0x0000000000000000000000000000000000000000", "type": "mint", "name": "Token mint/burn (zero address)" },
     { "address": "0x303C1aF6E73F2c18FCa4eCeB03C4A4876A4B07cC", "type": "escrow", "name": "NoCap Escrow (Sepolia)" },
-    { "address": "0xE744d01668D1C7FcC6fe01B68a3c5e99cFc4c619", "type": "escrow", "name": "NoCap Escrow (Tachi Signet)" },
+    { "address": "0x63E5f9520F8ACE9230a137Bef1b741e232786576", "type": "escrow", "name": "NoCap Escrow (Tachi Signet)" },
     { "address": "0xC3944f694d2dcF9EBdB98B25C32BF6D1a86a2611", "type": "demo-gas-faucet", "name": "NoCap deployer: team-run, funds gas for every demo actor (Sepolia)" },
     { "address": "0xcca1595278f5b8cfda0380943af9b56493fa14de", "type": "faucet", "name": "Sepolia faucet (inferred from ~1,000 small payouts)" }
   ]

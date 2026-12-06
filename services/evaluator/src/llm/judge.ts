@@ -60,6 +60,28 @@ export function createClaudeJudge(opts: {
   const maxTokens = opts.maxTokens ?? 300
   const client: Client = opts.client ?? (new Anthropic({ apiKey: opts.apiKey, maxRetries: 0 }) as unknown as Client)
 
+  return judgeWith(model, async (system, user) => {
+    const res = await client.messages.create(
+      {
+        model,
+        max_tokens: maxTokens,
+        system,
+        thinking: { type: 'disabled' },
+        output_config: { format: { type: 'json_schema', schema: SCHEMA } },
+        messages: [{ role: 'user', content: user }],
+      },
+      { timeout: TIMEOUT_MS },
+    )
+    return res.content.map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('')
+  })
+}
+
+/**
+ * The retry and outage rules shared by every provider: `send` returns the model's text or throws.
+ * A throw (network, 429, 5xx, timeout, 4xx config error) is an outage and never a verdict; only
+ * ATTEMPTS replies that all fail strict parsing become `unsure`.
+ */
+function judgeWith(model: string, send: (system: string, user: string) => Promise<string>): Judge {
   return async (request, deliverable) => {
     const user = buildUserPrompt(request, deliverable)
     let lastRaw = ''
@@ -68,20 +90,9 @@ export function createClaudeJudge(opts: {
     for (let i = 0; i < ATTEMPTS; i++) {
       let text: string
       try {
-        const res = await client.messages.create(
-          {
-            model,
-            max_tokens: maxTokens,
-            system: SYSTEM_PROMPT,
-            thinking: { type: 'disabled' },
-            output_config: { format: { type: 'json_schema', schema: SCHEMA } },
-            messages: [{ role: 'user', content: user }],
-          },
-          { timeout: TIMEOUT_MS },
-        )
-        text = res.content.map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('')
+        text = await send(SYSTEM_PROMPT, user)
       } catch (e) {
-        lastErr = e // network, 429, 5xx, 529, timeout, and 4xx config errors: no verdict
+        lastErr = e
         continue
       }
       lastRaw = text
@@ -89,9 +100,46 @@ export function createClaudeJudge(opts: {
       if (p) return { ...p, raw: text, model, promptVersion: PROMPT_VERSION }
       malformed++
     }
-    // Any attempt that threw (and no valid verdict) is an outage, never a verdict.
     if (malformed < ATTEMPTS)
       throw new LlmUnavailableError(`judge unavailable: ${(lastErr as Error)?.message ?? lastErr}`, { cause: lastErr })
     return { verdict: 'unsure', reason: 'malformed model output', raw: lastRaw, model, promptVersion: PROMPT_VERSION }
   }
+}
+
+/**
+ * OpenRouter's OpenAI-compatible chat API (https://openrouter.ai/api/v1/chat/completions).
+ * `response_format` json_schema with `provider.require_parameters`, so only providers that enforce the
+ * schema are routed to; the reply is still strictly re-parsed. Temperature 0 for repeatable verdicts.
+ */
+export function createOpenRouterJudge(opts: {
+  apiKey: string
+  model: string
+  fetch?: typeof fetch
+  maxTokens?: number
+}): Judge {
+  const f = opts.fetch ?? fetch
+  return judgeWith(opts.model, async (system, user) => {
+    const res = await f('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: opts.model,
+        max_tokens: opts.maxTokens ?? 300,
+        temperature: 0,
+        response_format: { type: 'json_schema', json_schema: { name: 'verdict', strict: true, schema: SCHEMA } },
+        provider: { require_parameters: true },
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    if (!res.ok) throw new Error(`openrouter ${res.status}: ${(await res.text()).slice(0, 200)}`)
+    const j = (await res.json()) as { choices?: Array<{ message?: { content?: string | null } }>; error?: { message?: string } }
+    if (j.error) throw new Error(`openrouter: ${j.error.message ?? 'error'}`) // errors can arrive with 200
+    const text = j.choices?.[0]?.message?.content
+    if (typeof text !== 'string') throw new Error('openrouter: no message content')
+    return text
+  })
 }

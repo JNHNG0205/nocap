@@ -285,10 +285,13 @@ contract Feedback is Governed {
 | `src/selectors.ts` | `TARGET_FUNCTIONS` (§7.2 signatures), `selectorOf(sig): Hex` |
 | `src/permissions.ts` | `buildPermissionPlan(t: GovernedTargets, w: RoleWallets): PermissionPlan` (pure) |
 | `src/account.ts` | `mintAccount`, `assertTargetsDeployed`, `registryHandover`, `applyPermissionPlan` (refuses a partial plan unless `{ allowPartial: true }`, test-only), `requestFreeze`, `approveFreeze`, `readiness` |
-| `src/actions.ts` | `requestCall(role, target, data): Promise<bigint /*txId*/>`, `approve(txId)`, `cancel(txId)`, `pending()` |
-| `src/cli.ts` | `tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|request-slash|request-call|approve|cancel|status>`. `configure` runs once and needs all four targets (`sellerStake= evaluatorRegistry= seedList= feedback=`); it checks each is given and has code before any tx. `registry-handover evaluatorRegistry=0x…` prints the `handOverGovernance(account)` call role A's deployer must send and verifies `governance()`/`handedOver()` |
-| `deployments/sepolia.json` | account address, targets, role wallets (addresses only), txIds, explorer links. Committed |
-| `test/permissions.test.ts`, `test/fork.test.ts` | §11 |
+| `src/actions.ts` | `requestCall(role, target, data): Promise<{ txId, hash }>`, `approve(txId, gas?)`, `cancel(txId)`, `pending()`, `secondsToRelease(txId)`; `attemptApprove` / `attemptRequest`: send with no pre-flight simulation and explicit gas, so the rejection is **mined and reverts on chain**; require a reverted receipt that did not run out of gas, and decode the error by replaying the call at its block |
+| `src/challenge.ts` | `linkEvidence(statement, buyer)`: checks `statementHash` against the content, refuses any buyer not `linked` with a non-empty path of well-formed hops; `submitChallenge`: pins that evidence file, approves the bond, `submitLink(seller, buyer, evidenceCid, fakeAmount)` with `fakeAmount` = the buyer's statement amount in token units; `slashableAmount`: `slashMultiple × fakeAmount`, refuses a challenge that is not open or expires before the time-lock ends |
+| `src/cli.ts` | `tsx src/cli.ts <mint|registry-handover|configure|freeze-request|freeze-approve|challenge|request-slash|attempt|request-call|approve|cancel|status>`. `configure` runs once and needs all four targets (`sellerStake= evaluatorRegistry= seedList= feedback=`); it checks each is given and has code before any tx. `registry-handover evaluatorRegistry=0x…` prints the `handOverGovernance(account)` call role A's deployer must send and verifies `governance()`/`handedOver()`. Slash commands: §9.1 |
+| `deployments/sepolia.json` | account address, targets, role wallets (addresses only), txIds, tx hashes, explorer links, a `note` per slash step (challenge id, evidence CID, decoded rejection). Committed |
+| `test/permissions.test.ts`, `test/challenge.test.ts`, `test/fork.test.ts` | §11 |
+
+The seller-side stake is D's agent tool `stakeSeller(ctx, { sellerStake, amount })` in `packages/agent-tools/src/teammates.ts`: it reads the token from SellerStake, checks the balance, approves, calls `stake` and returns `{ stakeTx, approveTx, newStake }`.
 
 ```ts
 type GovernedTargets = { sellerStake: Hex; evaluatorRegistry?: Hex; seedList?: Hex; feedback?: Hex }   // optional only in the pure plan; configure requires all four (one-shot)
@@ -390,6 +393,8 @@ Keys live in `.env` (gitignored). Only `.env.example` with empty values is commi
 | `src/verdict.ts` | `sendVerdict(chain, escrow, signer, decision, ipfs, store): Promise<Hex \| null>` (`null` = the job was already settled, nothing sent) |
 | `src/main.ts` | wiring: a 10 s tick loop per chain plus the HTTP server |
 
+Watcher: `pollChain` scans `EvaluationRequested` only up to `head − CONFIRMATIONS` (3 blocks: ~36 s on Sepolia, ~15 s on Tachi) and saves the cursor only after a range's `getLogs` succeeded. The public Sepolia RPC load-balances over nodes 1–3 blocks apart, and Tachi's `/tachi_evmLogs` returns `[]` for heights past its head, so a scan up to the reported head could pass an event the answering node didn't have yet (Sepolia job 4, 2026-12-06). For the same reason, a `jobs()` read below UnderEvaluation for a job whose `EvaluationRequested` we have seen means a lagging node: it throws, nothing is stored or purged, and the next tick retries.
+
 Shared types:
 ```ts
 type JobKey   = { chainId: bigint; escrow: Hex; jobId: bigint }
@@ -438,7 +443,7 @@ Margins: `MARGIN_SEC_SEPOLIA=60`, `MARGIN_SEC_TACHI=180`. The tick is 10 s.
 3. If the judge throws `LlmUnavailableError`, `evaluate` lets it propagate. The tick loop catches it and tries again next tick. **An outage never becomes a verdict.**
 
 ### §8.5 Judge (`llm/`)
-- Model: `claude-haiku-5-5`, overridable with `EVALUATOR_MODEL`.
+- Provider: OpenRouter when `OPENROUTER_API_KEY` is set (default model `mistralai/mistral-small-3.2-24b-instruct`, JSON-schema output, temperature 0, routed only to providers that enforce the schema), else Anthropic (`claude-haiku-5-5`). Either is overridable with `EVALUATOR_MODEL`. Same rules for both: an API error is an outage, never a verdict; three malformed replies become `unsure`.
 - Before coding, check with the `claude-api` skill which sampling parameters the model accepts, and whether structured output or JSON mode is available. Don't assume `temperature: 0`.
 - Prompt (`PROMPT_TEMPLATE`):
   - Says it judges **relevance, not quality**.
@@ -494,7 +499,7 @@ CREATE TABLE IF NOT EXISTS reveals (
 1. Re-read `jobs(jobId)`. If the state isn't UnderEvaluation, mark the job `done` and send nothing.
 2. Encode the reason, then `ipfs.putRaw(bytes)`. Assert the returned CID equals `reasonCid(sha256(bytes))`.
 3. `chain.send(escrow, encode(complete|reject, jobId, reasonHash), signer)`.
-4. Store `verdict_tx` and purge the plaintext.
+4. Store `verdict_tx` and the job's new state (Completed or Rejected, so the server refuses late reveals with 409), and purge the plaintext.
 
 ### §8.8a IPFS (`packages/shared/src/ipfs.ts`)
 ```ts
@@ -513,8 +518,8 @@ function createIpfsClient(opts: { apiUrl: string; gatewayUrl: string; fetch?: ty
 | `TACHI_RPC_URL` | `https://rpc-signet.tachibtc.com` | |
 | `TACHI_ESCROW`, `TACHI_START_HEIGHT` | — | Chain enabled when set |
 | `EVALUATOR_MAIN_KEY`, `EVALUATOR_BACKUP_KEY` | — | Required, different |
-| `ANTHROPIC_API_KEY`, `EVALUATOR_MODEL` | —, `claude-haiku-5-5` | |
-| `IPFS_API_URL`, `IPFS_GATEWAY_URL` | — | |
+| `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`, `EVALUATOR_MODEL` | —, provider default | OpenRouter wins when both are set |
+| `PINATA_JWT_SECRET` + `PINATA_GATEWAY_URL`, or `IPFS_API_URL` + `IPFS_GATEWAY_URL` | — | Pinata uploads are refused unless Pinata's CID equals the locally computed raw CID |
 | `EVALUATOR_PORT`, `EVALUATOR_DB` | `8787`, `./evaluator.sqlite` | |
 | `MARGIN_SEC_SEPOLIA`, `MARGIN_SEC_TACHI` | `60`, `180` | |
 | `GIT_COMMIT` | `git rev-parse HEAD` at start | Goes into `reason.code` |
@@ -537,14 +542,36 @@ The seller tool (D) reads the evaluator URL from `packages/shared/src/config.ts`
 
 **Day 1 (≥ 24 h later):**
 1. `cli freeze-approve`.
-2. Hunter `submitLink`.
-3. `cli request-slash <challengeId> <amount>`, which records the txId.
-4. On camera: `cli approve <txId>` reverts with `BeforeReleaseTime`.
-5. Run the other rejected attempts from §7.5.
-
-**Day 2 (≥ 24 h after the slash request):** on camera, `cli approve <txId>` succeeds. Show the explorer and the `SlashExecuted` event.
+2. The slash demo, §9.1.
 
 **Any day: evaluator demo.** `pnpm --filter @nocap/evaluator start` with both chains configured. D's flow produces one passing and one failing job per chain.
+
+### §9.1 Slash demo on Sepolia (PRD 6.7, 9.3, 10; TRD 9.5, 9.6)
+
+Run from the repo root. `cli` = `pnpm exec tsx services/governance/src/cli.ts`. Keys and settings come from the root `.env`: `SEPOLIA_RPC_URL`, `DEMO_HUNTER_KEY`, `GOV_EVALUATOR_KEY`, `GOV_ADMIN_KEY`, `GOV_EXECUTOR_KEY`, `PINATA_JWT`, `PINATA_GATEWAY`. Every step appends its tx hash, explorer link and a `note` to `services/governance/deployments/sepolia.json`. SellerStake `0xD3d9689C91AE2f54008631371Eed5809C9541316`, MockUSDC `0x408Aabc54d67f6909fa6043eD8Ef503a09b8aeeC` (open `mint`), bond 1 USDC, TTL 3 days, slash 5× fake, challenger 20%, account time-lock 1 day.
+
+Fork rehearsal of the whole sequence, no Sepolia tx: `pnpm --filter @nocap/governance test -t "demo slash pipeline"`.
+
+**Day S (stake and challenge):**
+1. D stakes WeatherBot, from WeatherBot's own `ToolContext` (it needs $50 of MockUSDC first; the mint is open):
+   ```ts
+   import { stakeSeller } from '@nocap/agent-tools'
+   await stakeSeller(ctx, { sellerStake: '0xD3d9689C91AE2f54008631371Eed5809C9541316', amount: parseUnits('50', 6) })
+   ```
+2. Fund the hunter with the 1 USDC bond (and Sepolia ETH for gas):
+   `cast send 0x408Aabc54d67f6909fa6043eD8Ef503a09b8aeeC "mint(address,uint256)" <hunter> 1000000 --rpc-url $SEPOLIA_RPC_URL --private-key $DEMO_HUNTER_KEY`
+3. Get the published statement: the file B's `audit` wrote (`written …`), or `curl -o statement.json $PINATA_GATEWAY/ipfs/<cid>` with the CID from WeatherBot's ENS `audit-link`.
+4. `cli challenge statement.json <linked buyer>`. It refuses a statement whose hash doesn't match, and any buyer that isn't `linked` with a path. It records `challenge` with `challengeId`, `fakeAmount` and `evidenceCid`.
+5. `cli request-slash <challengeId>`. The amount defaults to 5 × fakeAmount, and the contract caps it at the stake. It refuses a challenge that expires before the time-lock ends, so run it within 2 days of step 4. It records `txId` and the request hash.
+6. On camera, all three must be **mined and revert on chain** (each records `rejected:<kind>` with the decoded error):
+   - `cli attempt early-approve <txId>` → `BeforeReleaseTime`. It refuses to send within 60 s of the release time, because then it would execute.
+   - `cli attempt evaluator-approve <txId>` → `NoPermission(evaluator)`.
+   - `cli attempt admin-request <challengeId> <amount>` → `NoPermission(admin)`.
+
+   Each sends `gas=5000000` by default. If it reports "ran out of gas", that tx is not a rejection: re-run with a higher `gas=`.
+
+**Day S+1 (≥ 24 h after step 5, before the challenge expires):**
+7. On camera, `cli approve <txId> gas=20000000`. The explicit limit is for raised-gas Sepolia, where Bloxchain calls cost several times their local gas (the mint used ~76.7M on chain vs 16.2M locally); at ~0.0003 gwei it costs almost nothing. The inner `executeSlash` gets the 1M gas fixed at request time; it uses at most ~95k locally. Show the `SlashExecuted` event: slashed 5 × fake, 80% to `0x…dEaD`, 20% plus the 1 USDC bond to the hunter.
 
 ---
 
@@ -570,7 +597,8 @@ The seller tool (D) reads the evaluator URL from `packages/shared/src/config.ts`
 | Governed | `contracts/test/Governed.t.sol` | Only governance; zero address; event |
 | SellerStake | `contracts/test/SellerStake.t.sol` | Every row of §6.2 plus its reverts; clamp to stake |
 | Permission plan | `services/governance/test/permissions.test.ts` | §7.2 invariants |
-| Governance fork | `services/governance/test/fork.test.ts` (needs `SEPOLIA_RPC_URL`) | §7.5 rows; allowed slash after warp; cancel; freeze; rotation |
+| Governance fork | `services/governance/test/fork.test.ts` (needs `SEPOLIA_RPC_URL`) | §7.5 rows; allowed slash after warp; cancel; freeze; rotation; the §9.1 demo pipeline (stake → challenge → request → early, evaluator and admin attempts reverted on chain → warp → approve → burn + bounty) |
+| Challenge | `services/governance/test/challenge.test.ts` | `linkEvidence`: linked path returned; unknown, missing buyer, empty path, malformed hop and edited statement refused |
 | Evaluator core | `services/evaluator/test/core.test.ts` | Junk reveal discarded; schema fail; unsure/fail/pass; reason has no plaintext |
 | Judge | `services/evaluator/test/judge.test.ts` | Parse; malformed → unsure; outage → throws |
 | Schedule | `services/evaluator/test/schedule.test.ts` | Windows A/B; margins; already settled → done |

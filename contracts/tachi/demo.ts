@@ -5,11 +5,14 @@
  *
  *   pnpm --filter @nocap/tachi-deploy demo:tachi
  *
- * All actors are team-run test agents, derived from TACHI_MNEMONIC (keys.ts): 0 deployer/funder,
- * 1 and 2 evaluators (the escrow assigns them round-robin), 3 buyer, 4 WeatherBot, 5 NewsBot.
- * Re-runnable: agents already registered are reused; each run hires two new jobs. The evaluator here runs only the deterministic
- * checks of TRD 5.2 (integrity + format); the LLM relevance step belongs to the evaluator service.
- * Ciphertexts are written to demo-out/ with their CIDv1 (raw, sha-256). They are not pinned to IPFS.
+ * All actors except the evaluators are team-run test agents, derived from TACHI_MNEMONIC (keys.ts): 0 deployer/funder,
+ * 3 buyer, 4 WeatherBot, 5 NewsBot. The evaluators are role C's evaluator service (services/evaluator): its two keys
+ * are the registry's fixed list, so this script never signs a verdict. It funds their gas, posts each reveal to
+ * EVALUATOR_URL/reveal and waits for the service's on-chain complete/reject (TRD 4.2, 5).
+ * Re-runnable: agents already registered are reused; each run hires two new jobs.
+ * Ciphertexts are pinned to IPFS via Pinata so the evaluator can check availability, and kept in demo-out/.
+ * Env: TACHI_SERVICE_EVALUATORS (the service keys' x-only public keys, comma-separated), EVALUATOR_URL,
+ * PINATA_JWT_SECRET, PINATA_GATEWAY_URL.
  *
  * Writes every transaction with explorer links to deployments/1413695561-demo.json.
  */
@@ -17,7 +20,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { x25519 } from "@noble/curves/ed25519.js";
-import { evaluate, makeDelivery, specHashOf } from "./delivery.ts";
+import { makeDelivery, specHashOf } from "./delivery.ts";
+import { createIpfsClient } from "@nocap/shared";
 import { CID } from "multiformats/cid";
 import * as raw from "multiformats/codecs/raw";
 import { sha256 } from "multiformats/hashes/sha2";
@@ -36,8 +40,8 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { EVM_CHAIN_ID } from "@tachibtc/tachi-sdk-ts";
-import { EVALUATOR_INDEXES, requireMnemonic, tachiKey } from "./keys.ts";
+import { EVM_CHAIN_ID, evmAddressFromPubKey } from "@tachibtc/tachi-sdk-ts";
+import { requireMnemonic, tachiKey } from "./keys.ts";
 import { CONTRACTS_DIR, EXPLORER, actor, artifact, client, getLogs, read, send, type Actor, type Sent } from "./tachi.ts";
 
 const D = JSON.parse(readFileSync(join(CONTRACTS_DIR, "deployments", `${EVM_CHAIN_ID}.json`), "utf8"));
@@ -53,7 +57,18 @@ const abi = {
 
 const m = requireMnemonic();
 const deployer = actor("deployer", tachiKey(m, 0));
-const evaluators = EVALUATOR_INDEXES.map((i) => actor(`evaluator${i}`, tachiKey(m, i)));
+const need = (k: string) => {
+  const v = process.env[k];
+  if (!v) throw new Error(`missing env ${k} (see the header of demo.ts)`);
+  return v;
+};
+// Role C's evaluator service keys, public halves only: this script funds their gas and never signs for them.
+const evaluators = need("TACHI_SERVICE_EVALUATORS").split(",").map((x, i) => ({
+  name: `evaluator-service-${i + 1}`, xOnlyHex: x.trim(), address: getAddress(evmAddressFromPubKey(x.trim())) as Address,
+}));
+const EVALUATOR_URL = need("EVALUATOR_URL").replace(/\/$/, "");
+const ipfs = createIpfsClient({ pinataJwt: need("PINATA_JWT_SECRET"), gatewayUrl: need("PINATA_GATEWAY_URL") });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const buyer = actor("buyer", tachiKey(m, 3));
 const weatherBot = actor("WeatherBot", tachiKey(m, 4));
 const newsBot = actor("NewsBot", tachiKey(m, 5));
@@ -155,6 +170,8 @@ const reveals: (Awaited<ReturnType<typeof makeDelivery>>)[] = [];
 for (const [i, job] of jobs.entries()) {
   const d = await makeDelivery(deliveries[i], buyerEncPub, { chainId: BigInt(EVM_CHAIN_ID), escrow: D.Escrow, jobId: job.id });
   writeFileSync(join(OUT, `${d.cid}.bin`), d.ciphertext);
+  const pinned = await ipfs.putRaw(d.ciphertext);
+  if (pinned !== d.cid) throw new Error(`IPFS returned ${pinned}, expected ${d.cid}`);
   reveals.push(d);
   await step(`WeatherBot delivers job #${job.id} (encrypted, ${d.cid.slice(0, 12)}…)`, weatherBot, { abi: abi.escrow, to: D.Escrow, fn: "submit", args: [job.id, d.cid, d.ciphertextHash] });
 }
@@ -165,27 +182,50 @@ for (const job of jobs) {
   await step(`WeatherBot requests evaluation of job #${job.id}`, weatherBot, { abi: abi.escrow, to: D.Escrow, fn: "requestEvaluation", args: [job.id] });
 }
 
-// ---------- 6. evaluator: integrity + format (TRD 4.2, 5.2 steps 1-2), then complete or reject ----------
+// ---------- 6. role C's evaluator service judges (TRD 4.2, 5): we hand it the reveal, it calls complete/reject ----------
 
+const verdictFrom = Number((await client.getNodeInfo()).latest_block_height);
 for (const [i, job] of jobs.entries()) {
   const d = reveals[i];
-  const v = evaluate({ request: job.request, agentContext, specHash: job.specHash, ciphertextHash: d.ciphertextHash, buyerEncPub, job: { chainId: BigInt(EVM_CHAIN_ID), escrow: D.Escrow, jobId: job.id }, reveal: d.reveal });
-  const { specHash: specOk, ciphertextHash: cipherOk, format: formatOk } = v.checks;
-  const pass = v.pass;
-  const reason = { jobId: String(job.id), checks: { specHash: specOk, ciphertextHash: cipherOk, format: formatOk }, verdict: pass ? "complete" : "reject", evaluator: "scripted deterministic checks (demo)" };
-  const reasonJson = JSON.stringify(reason);
-  writeFileSync(join(OUT, `reason-job-${job.id}.json`), reasonJson);
-  const assigned = evaluators.find((e) => e.address === job.evaluator);
-  if (!assigned) throw new Error(`job #${job.id} evaluator ${job.evaluator} is not one of ours`);
-  await step(`${assigned.name} ${pass ? "APPROVES" : "REJECTS"} job #${job.id} (${pass ? "seller paid" : "buyer refunded"})`, assigned, {
-    abi: abi.escrow, to: D.Escrow, fn: pass ? "complete" : "reject", args: [job.id, keccak256(toBytes(reasonJson))],
+  const body = JSON.stringify({
+    chainId: String(EVM_CHAIN_ID), escrow: D.Escrow, jobId: String(job.id), request: job.request, agentContext,
+    deliverable: d.reveal.plaintext, ephPriv: toHex(d.reveal.ephPriv), nonce: toHex(d.reveal.nonce),
   });
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(`${EVALUATOR_URL}/reveal`, { method: "POST", headers: { "content-type": "application/json" }, body });
+    if (res.status === 202 || res.status === 200) break;
+    // 409: the service's watcher hasn't seen requestEvaluation yet (tech doc §8.6), so retry.
+    if (res.status === 409 && attempt < 60) { await sleep(5_000); continue; }
+    throw new Error(`evaluator /reveal for job #${job.id}: ${res.status} ${await res.text()}`);
+  }
+  console.log(`✓ reveal for job #${job.id} accepted by the evaluator service`);
+}
+
+const VERDICT = { 4: "JobCompleted(uint256,address,bytes32)", 5: "JobRejected(uint256,address,bytes32)" } as const;
+const outcomes: number[] = [];
+for (const job of jobs) {
+  let state = 0;
+  for (let i = 0; i < 180 && state < 4; i++) {
+    state = Number((await view<readonly unknown[]>(abi.escrow, D.Escrow, "jobs", [job.id]))[10]);
+    if (state < 4) await sleep(10_000);
+  }
+  if (state !== 4 && state !== 5) throw new Error(`job #${job.id}: no verdict from the evaluator service (state ${state})`);
+  outcomes.push(state);
+  const log = (await getLogs({ fromHeight: verdictFrom, address: D.Escrow, topic0: toEventSelector(VERDICT[state]) }))
+    .find((l) => BigInt(l.topics[1]) === job.id);
+  if (!log) throw new Error(`job #${job.id}: verdict log not found`);
+  const by = getAddress(`0x${log.topics[2].slice(-40)}`);
+  const label = `evaluator service ${state === 4 ? "APPROVES" : "REJECTS"} job #${job.id} (${state === 4 ? "seller paid" : "buyer refunded"})`;
+  const tx = log.tx_hash.replace(/^0x/, ""); // same form as the other Tachi steps
+  const gasUsed = Number((await client.getEvmReceipt(tx)).gas_used);
+  steps.push({ step: label, actor: `evaluator-service ${by}`, tx, explorer: `${EXPLORER}/tx/${tx}`, gasUsed });
+  console.log(`✓ ${label.padEnd(52)} ${by}`);
 }
 
 // ---------- 7. outcome feedback (ERC-8004), written by the buyer as a third party ----------
 
 for (const [i, job] of jobs.entries()) {
-  const outcome = i === 0 ? "completed" : "rejected";
+  const outcome = outcomes[i] === 4 ? "completed" : "rejected";
   await step(`buyer records feedback: job #${job.id} ${outcome}`, buyer, {
     abi: abi.reputation, to: D.ReputationRegistry, fn: "giveFeedback", args: [agentId, outcome === "completed" ? 100n : 0n, 0, outcome, `job-${job.id}`, "", "", "0x" + "00".repeat(32)],
   });
@@ -205,7 +245,7 @@ console.log("\n" + JSON.stringify(summary, null, 2));
 
 const record = {
   network: "tachi-signet", chainId: Number(EVM_CHAIN_ID), ranAt: new Date().toISOString(),
-  note: "All actors are team-run test agents. Evaluator ran scripted deterministic checks only.",
+  note: "Buyer, sellers and deployer are team-run test agents. Verdicts were sent by role C's evaluator service (services/evaluator), not by this script.",
   actors: Object.fromEntries([deployer, ...evaluators, buyer, weatherBot, newsBot].map((a) => [a.name, a.address])),
   agentId: String(agentId), summary, steps,
 };

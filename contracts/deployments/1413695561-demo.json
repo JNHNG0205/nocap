@@ -2,7 +2,7 @@
   "network": "tachi-signet",
   "chainId": 1413695561,
   "ranAt": "2026-12-06T04:35:59.652Z",
-  "note": "All actors are team-run test agents. Evaluator ran scripted deterministic checks only.",
+  "note": "Buyer, sellers and deployer are team-run test agents. Verdicts were sent by role C's evaluator service (services/evaluator), not by this script.",
   "actors": {
     "deployer": "0x05Acf9aC62C841C07257714cF6df77f23Ea87187",
     "evaluator-service-1": "0x13230DE4d43EE2a2E2bDf9f478A748D59168a4B0",
@@ -108,14 +108,14 @@
       "actor": "evaluator-service 0x13230DE4d43EE2a2E2bDf9f478A748D59168a4B0",
       "tx": "ac37223ec936827242cd17a62a8d1c0f64df4e1be33432f2d4e8b73d1e55f2b5",
       "explorer": "https://signet.tachibtcscan.com/tx/ac37223ec936827242cd17a62a8d1c0f64df4e1be33432f2d4e8b73d1e55f2b5",
-      "gasUsed": 0
+      "gasUsed": 75855
     },
     {
       "step": "evaluator service REJECTS job #2 (buyer refunded)",
       "actor": "evaluator-service 0xc78AeeD3696b0f5D74755d32fb1E5Ff61166F252",
       "tx": "08d423296a5655bfb1305309a6feb6f2f91473a59ee6aa20d19085d2fd621732",
       "explorer": "https://signet.tachibtcscan.com/tx/08d423296a5655bfb1305309a6feb6f2f91473a59ee6aa20d19085d2fd621732",
-      "gasUsed": 0
+      "gasUsed": 53793
     },
     {
       "step": "buyer records feedback: job #1 completed",

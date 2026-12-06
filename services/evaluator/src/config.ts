@@ -14,8 +14,10 @@ export type EvaluatorConfig = {
   mainKey: Hex
   backupKey: Hex
   anthropicApiKey: string | undefined
+  openRouterApiKey: string | undefined
   model: string
   ipfsApiUrl: string | undefined
+  pinataJwt: string | undefined
   ipfsGatewayUrl: string | undefined
   port: number
   dbPath: string
@@ -77,9 +79,12 @@ export function loadConfig(env: Env): EvaluatorConfig {
     mainKey,
     backupKey,
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
-    model: env.EVALUATOR_MODEL || 'claude-haiku-5-5',
+    openRouterApiKey: env.OPENROUTER_API_KEY || undefined,
+    // OpenRouter, when its key is set, wins over Anthropic; the default model follows the provider.
+    model: env.EVALUATOR_MODEL || (env.OPENROUTER_API_KEY ? 'mistralai/mistral-small-3.2-24b-instruct' : 'claude-haiku-5-5'),
     ipfsApiUrl: env.IPFS_API_URL || undefined,
-    ipfsGatewayUrl: env.IPFS_GATEWAY_URL || undefined,
+    pinataJwt: env.PINATA_JWT_SECRET || undefined,
+    ipfsGatewayUrl: env.IPFS_GATEWAY_URL || env.PINATA_GATEWAY_URL || undefined,
     port: Number(uint(env, 'EVALUATOR_PORT', '8787')),
     dbPath: env.EVALUATOR_DB || './evaluator.sqlite',
     codeRef: `git:${commit}`,
