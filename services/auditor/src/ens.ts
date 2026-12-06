@@ -1,11 +1,13 @@
 /** ENS reads and audit-record writes for the auditor (TRD 7.2, 7.3), on top of E's helpers. */
-import { BaseError, ContractFunctionRevertedError, createPublicClient, decodeAbiParameters, hashTypedData, http, parseAbi, recoverAddress, type Hex, type PublicClient } from "viem";
+import { BaseError, ContractFunctionRevertedError, createPublicClient, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hashTypedData, http, parseAbi, recoverAddress, type Hex, type PublicClient } from "viem";
 import { sepolia } from "viem/chains";
 import { namehash, normalize } from "viem/ens";
-import { AUDIT_TEXT_KEYS, buildSetTextTx, type UnsignedTx } from "@nocap/shared/ens";
+import { AUDIT_TEXT_KEYS, buildSetTextTx, dnsEncode, type UnsignedTx } from "@nocap/shared/ens";
 import type { Address, Statement } from "@nocap/shared";
 
 const ensip24Abi = parseAbi(["function data(bytes32 node, string key) view returns (bytes)"]);
+/** ENSIP-10. ENSv2's PermissionedResolver answers reads only through this; a direct `data()` call reverts. */
+const resolveAbi = parseAbi(["function resolve(bytes name, bytes data) view returns (bytes)"]);
 const erc1271Abi = parseAbi(["function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)"]);
 const TWO_YEARS = 2 * 365 * 86_400;
 
@@ -66,7 +68,11 @@ export async function ensReader(client: PublicClient, name: string, block: numbe
   const resolver = await client.getEnsResolver({ name, blockNumber });
   const node = namehash(name);
   return {
-    data: (key) => client.readContract({ address: resolver, abi: ensip24Abi, functionName: "data", args: [node, key], blockNumber }),
+    data: async (key) => {
+      const call = encodeFunctionData({ abi: ensip24Abi, functionName: "data", args: [node, key] });
+      const result = await client.readContract({ address: resolver, abi: resolveAbi, functionName: "resolve", args: [dnsEncode(name), call], blockNumber });
+      return decodeFunctionResult({ abi: ensip24Abi, functionName: "data", data: result });
+    },
     hasCode: async (account) => ((await client.getCode({ address: account, blockNumber })) ?? "0x") !== "0x",
     isValid1271: (account, hash, signature) =>
       client.readContract({ address: account, abi: erc1271Abi, functionName: "isValidSignature", args: [hash, signature], blockNumber }).then(
