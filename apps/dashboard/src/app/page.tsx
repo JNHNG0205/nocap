@@ -63,7 +63,7 @@ function AgentCard({ a }: { a: Agent }) {
         <Row k="Refund terms" v={a.refundTerms} />
         <Row k="Real customers" v={a.realCustomers} />
         <Row k="Audited profit" v={a.auditedProfit} />
-        <Row k="Audit statement" v={a.auditLink && <a className="underline" href={`https://ipfs.io/ipfs/${a.auditLink.replace(/^ipfs:\/\//, '')}`}>{a.auditLink}</a>} />
+        <Row k="Audit statement" v={a.auditLink && <Link className="underline" href={`/statement/${a.name}`}>{a.auditLink}</Link>} />
       </dl>
     </li>
   )

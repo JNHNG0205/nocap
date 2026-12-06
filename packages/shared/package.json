@@ -24,6 +24,7 @@
     "./ens/keys": "./src/ens/keys.ts",
     "./ens/text": "./src/ens/text.ts",
     "./escrow": "./src/escrow/abi.ts",
+    "./statement": "./src/statement.ts",
     "./addresses": "./src/escrow/addresses.ts"
   },
   "scripts": {
