@@ -2,6 +2,7 @@
  * audit <seller> [--chain 11155111] [--to-block N] [--ens name]   build and save a statement
  * rerun <statement.json>                                          recompute one and compare (TRD 6.8)
  * publish <statement.json>                                        sign, CID, write the ENS audit records
+ * seed-hash                                                       hash of config/seed-list.json for SeedList.update
  */
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,12 +11,12 @@ import { join } from "node:path";
 import { CID } from "multiformats/cid";
 import * as raw from "multiformats/codecs/raw";
 import { sha256 } from "multiformats/hashes/sha2";
-import { createWalletClient, http, recoverMessageAddress, type Hex as VHex } from "viem";
+import { createWalletClient, http, recoverMessageAddress, toFunctionSelector, type Hex as VHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { canonicalJson, type Address, type Statement } from "@nocap/shared";
 import { audit, finalize, hashJson } from "./audit.ts";
-import { auditRecords, auditRecordsTx, ensClient, verifiedEnsName } from "./ens.ts";
+import { auditRecords, auditRecordsTx, declaredAccounts, ensClient, ensReader, verifiedEnsName } from "./ens.ts";
 import { Etherscan } from "./etherscan.ts";
 import { indexChain, type Deployment } from "./indexer.ts";
 import { Store } from "./store.ts";
@@ -45,6 +46,30 @@ function auditorVersion() {
   return `git:${commit}${dirty ? "-dirty" : ""}`;
 }
 
+/**
+ * C's governed contracts, read at the audited block. The seed list must be the one governance anchored
+ * (TRD 6.4, 9.3); overrides are read only from a Feedback bound to this escrow (TRD 3.6). Clears
+ * `d.Feedback` when it isn't deployed yet at that block. Warnings go to stderr.
+ */
+async function checkGoverned(es: Etherscan, d: Deployment, seedList: SeedList, block: number) {
+  const word = (r: string) => (/^0x[0-9a-f]{64}$/i.test(r) ? (r.toLowerCase() as VHex) : null);
+  if (d.SeedList) {
+    const anchored = word(await es.ethCall(d.SeedList, toFunctionSelector("seedListHash()"), block));
+    const local = hashJson(seedList);
+    if (anchored && !/^0x0{64}$/.test(anchored) && anchored !== local)
+      throw new Error(`config/seed-list.json hashes to ${local}, but SeedList ${d.SeedList} anchors ${anchored} at block ${block}`);
+    if (anchored !== local) console.warn(`warning: seed list ${local} is not anchored on-chain at block ${block} (run seed-hash, then SeedList.update through governance)`);
+  }
+  if (d.Feedback) {
+    const escrow = word(await es.ethCall(d.Feedback, toFunctionSelector("escrow()"), block));
+    if (!escrow) {
+      d.Feedback = undefined;
+      return;
+    }
+    if (`0x${escrow.slice(26)}` !== d.Escrow.toLowerCase()) throw new Error(`Feedback ${d.Feedback} is bound to escrow 0x${escrow.slice(26)}, not ${d.Escrow}`);
+  }
+}
+
 async function build(seller: Address, chainId: number, toBlock: number | null, ensName: string | null) {
   const apiKey = process.env.ETHERSCAN_API_KEY;
   if (!apiKey) throw new Error("ETHERSCAN_API_KEY is not set (services/auditor/.env)");
@@ -56,10 +81,21 @@ async function build(seller: Address, chainId: number, toBlock: number | null, e
   const store = new Store(join(HERE, "auditor.sqlite"), chainId);
 
   const to = toBlock ?? (await es.blockNumber()) - CONFIRMATIONS;
+  await checkGoverned(es, deployment, seedList, to);
   const hubs = new Set(hubList.hubs.map((h) => h.address.toLowerCase() as Address));
-  const data = await indexChain(es, store, deployment, to, hubs, config.maxHops);
-  if (ensName) data.ensNames[seller] = await verifiedEnsName(ensClient(), ensName, seller, to);
+  // ENS is read at the audited block, so the name and its ENSIP-28 accounts are the same on every rerun.
+  let declared = null;
+  let name: string | null = null;
+  if (ensName) {
+    const client = ensClient();
+    name = await verifiedEnsName(client, ensName, seller, to);
+    const accounts = await declaredAccounts(await ensReader(client, name, to), name, client.chain!.id, chainId, await es.blockTime(to));
+    declared = { seller, accounts: accounts.filter((a) => a !== seller) };
+  }
+  const data = await indexChain(es, store, deployment, to, hubs, config.maxHops, declared);
+  if (name) data.ensNames[seller] = name;
   const decimals = Number(await es.ethCall(deployment.MockUSDC, "0x313ce567", to)); // decimals()
+  if (!Number.isInteger(decimals)) throw new Error(`MockUSDC decimals() at block ${to} is not a number`);
   const content = audit({ seller, data, hubList, seedList, config, auditorVersion: auditorVersion(), decimals });
   return { content, store };
 }
@@ -146,7 +182,13 @@ async function main() {
     return;
   }
 
-  console.error("usage: audit <seller> [--chain N] [--to-block N] [--ens name] | rerun <statement.json> | publish <statement.json>");
+  if (cmd === "seed-hash") {
+    // The value governance passes to SeedList.update (TRD 6.4, 9.3); the same hash every statement records.
+    console.log(hashJson(readJson<SeedList>("config/seed-list.json")));
+    return;
+  }
+
+  console.error("usage: audit <seller> [--chain N] [--to-block N] [--ens name] | rerun <statement.json> | publish <statement.json> | seed-hash");
   process.exitCode = 2;
 }
 
