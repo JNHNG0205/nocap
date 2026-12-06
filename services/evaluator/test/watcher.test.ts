@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { encodeEventTopics, pad, toHex, type Hex } from 'viem'
-import { JobState, escrowAbi } from '@nocap/shared'
+import { JobState, escrowAbi, type LogFilter } from '@nocap/shared'
 import { checkKeysApproved, findJobLog, pollChain, readJob, readJobState } from '../src/watcher.js'
 import { openStore } from '../src/store.js'
 import { JobLogNotFoundError } from '../src/errors.js'
@@ -111,6 +111,67 @@ describe('pollChain: a definitively unreadable job is skipped; a transient error
     expect(await pollChain(chain, store, ESCROW, 0n, (m) => logs.push(m))).toBe(1)
     expect(store.getJob(key(chain, 2n))).not.toBeNull()
     expect(store.getCursor(chain.chainId)).toBe(chain.block)
+  })
+})
+
+/**
+ * Sepolia's public RPC load-balances over nodes 1–3 blocks apart, so latestBlock and getLogs can hit different
+ * nodes. Above its own head, the node answering getLogs throws ('error': publicnode's "block range extends beyond
+ * current head block") or returns nothing ('empty': what Tachi's /tachi_evmLogs does past its head).
+ */
+class LaggingChain extends FakeChain {
+  logsLag = 1n
+  mode: 'empty' | 'error' = 'empty'
+  override async getLogs(f: LogFilter) {
+    const logsHead = (await this.latestBlock()) - this.logsLag
+    if (f.toBlock > logsHead && this.mode === 'error')
+      throw new Error(`block range extends beyond current head block: requested ${f.toBlock}, head ${logsHead}`)
+    return (await super.getLogs(f)).filter((l) => l.blockNumber <= logsHead)
+  }
+}
+
+describe('pollChain on a load-balanced RPC (Sepolia job 4)', () => {
+  const k = (id: bigint) => ({ chainId: 11155111n, escrow: ESCROW.toLowerCase() as Hex, jobId: id })
+  const lagging = (mode: 'empty' | 'error') => {
+    const chain = new LaggingChain({ chainId: 11155111n, escrow: ESCROW })
+    chain.mode = mode
+    const { job } = makeJob()
+    chain.block = 99n
+    chain.requestEvaluation(job) // block 100
+    chain.emptyBlocksOnTop = 0n // the head is the EvaluationRequested block
+    return { chain, job, store: openStore(':memory:') }
+  }
+
+  test('getLogs node one block behind returns [] for the head block → the cursor stays below it; the job is found later', async () => {
+    const { chain, job, store } = lagging('empty')
+    expect(await pollChain(chain, store, ESCROW)).toBe(0)
+    expect(store.getCursor(chain.chainId)!).toBeLessThan(100n)
+    chain.emptyBlocksOnTop = 5n // the chain moves on; the getLogs node is still one block behind
+    expect(await pollChain(chain, store, ESCROW)).toBe(1)
+    expect(store.getJob(k(job.jobId))?.state).toBe(JobState.UnderEvaluation)
+  })
+
+  test('getLogs node behind the head throws "beyond current head" → not hit: only confirmed blocks are scanned', async () => {
+    const { chain, job, store } = lagging('error')
+    expect(await pollChain(chain, store, ESCROW)).toBe(0)
+    chain.emptyBlocksOnTop = 5n
+    expect(await pollChain(chain, store, ESCROW)).toBe(1)
+    expect(store.getJob(k(job.jobId))?.state).toBe(JobState.UnderEvaluation)
+  })
+
+  test('jobs() answered by a node behind the EvaluationRequested block → retried, never stored as Submitted', async () => {
+    const chain = new FakeChain({ chainId: 11155111n, escrow: ESCROW })
+    const { job } = makeJob()
+    chain.requestEvaluation(job)
+    chain.emptyBlocksOnTop = 5n
+    const store = openStore(':memory:')
+    chain.setState(job.jobId, JobState.Submitted) // that node hasn't executed requestEvaluation yet
+    await expect(pollChain(chain, store, ESCROW)).rejects.toThrow(/behind/)
+    expect(store.getJob(k(job.jobId))).toBeNull()
+    expect(store.getCursor(chain.chainId)).toBeNull()
+    chain.setState(job.jobId, JobState.UnderEvaluation)
+    expect(await pollChain(chain, store, ESCROW)).toBe(1)
+    expect(store.openJobs(chain.chainId).map((j) => j.jobId)).toEqual([job.jobId])
   })
 })
 

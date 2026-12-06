@@ -2,10 +2,20 @@ import { decodeEventLog, decodeFunctionResult, encodeEventTopics, encodeFunction
 import { escrowAbi, evaluatorRegistryAbi, type ChainClient, type Log, type Signer } from '@nocap/shared'
 import type { Store } from './store.js'
 import { JobLogNotFoundError, JobUnreadableError } from './errors.js'
-import type { JobView } from './types.js'
+import { UNDER_EVALUATION, type JobView } from './types.js'
 
 /** Max blocks per getLogs request (Tachi's /tachi_evmLogs limit; also safe for public Sepolia RPCs). */
 export const LOG_CHUNK = 2_000n
+
+/**
+ * Blocks below the reported head that a scan leaves for a later tick. Sepolia's public RPC load-balances over nodes
+ * 1–3 blocks apart, so the node answering getLogs may not have the head block yet: it then errors ("block range
+ * extends beyond current head block") or returns [] for it, and the cursor would pass an unseen event. Tachi's
+ * /tachi_evmLogs also returns [] (scanned_to = to_height) for heights past its head. 3 blocks is ~36 s on Sepolia
+ * (12 s blocks) and ~15 s on Tachi (~5 s blocks; instant finality, so there it only covers node or indexer lag):
+ * well inside Window A (evalWindow 600 s − margin), and the seller retries its reveal until we have the job.
+ */
+export const CONFIRMATIONS = 3n
 
 const topic0 = (eventName: 'EvaluationRequested' | 'JobFunded' | 'JobSubmitted') =>
   encodeEventTopics({ abi: escrowAbi, eventName })[0] as Hex
@@ -15,10 +25,16 @@ export type JobChainState = Pick<JobView, 'specHash' | 'ciphertextHash' | 'evalD
   evaluator: Hex
 }
 
-/** Escrow.sol `jobs(jobId)` (flat public getter). The evaluator address is lowercased. */
+/**
+ * Escrow.sol `jobs(jobId)` (flat public getter). The evaluator address is lowercased. Only called for jobs whose
+ * EvaluationRequested we have seen, so a state below UnderEvaluation means the RPC node that answered is behind
+ * that block (load-balanced RPC): throws a plain, transient Error so the caller stores nothing and retries.
+ */
 export async function readJobState(chain: ChainClient, escrow: Hex, jobId: bigint): Promise<JobChainState> {
   const data = encodeFunctionData({ abi: escrowAbi, functionName: 'jobs', args: [jobId] })
   const r = decodeFunctionResult({ abi: escrowAbi, functionName: 'jobs', data: await chain.call(escrow, data) })
+  if (r[10] < UNDER_EVALUATION)
+    throw new Error(`${chain.name}: jobs(${jobId}) reads state ${r[10]}, before UnderEvaluation: the RPC node is behind, retrying`)
   return {
     evaluator: r[2].toLowerCase() as Hex,
     specHash: r[4],
@@ -104,8 +120,8 @@ export async function checkKeysApproved(
 }
 
 /**
- * Scans EvaluationRequested from the stored cursor (or `startBlock` on first run) to the latest block, in
- * ranges of at most LOG_CHUNK blocks. Each new job is read with readJob and upserted; the cursor is saved
+ * Scans EvaluationRequested from the stored cursor (or `startBlock` on first run) to the latest block minus
+ * CONFIRMATIONS, in ranges of at most LOG_CHUNK blocks. Each new job is read with readJob and upserted; the cursor is saved
  * after every range, so a restart resumes where it stopped. A definitively unreadable job (JobUnreadableError:
  * a log not found down to the floor, or a ciphertextHash mismatch) is logged with its jobId and skipped, so one bad
  * job can't stall the cursor. Any other error (RPC, network) propagates: the cursor stays and the range is retried.
@@ -118,7 +134,7 @@ export async function pollChain(
   startBlock = 0n,
   log: (msg: string) => void = console.error,
 ): Promise<number> {
-  const latest = await chain.latestBlock()
+  const latest = (await chain.latestBlock()) - CONFIRMATIONS
   const cursor = store.getCursor(chain.chainId)
   const seen = new Set<string>()
   let n = 0
