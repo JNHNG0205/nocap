@@ -6,6 +6,8 @@
 import { ALL_ERROR_ABI, ENGINE_BLOX_EVENTS_ABI, TX_STATUS_NAMES, TxAction, decodeRevert } from '@bloxchain/sdk'
 import { basicAccountAbi } from '@bloxchain/sdk/abi'
 import {
+  BaseError,
+  HttpRequestError,
   createPublicClient,
   decodeAbiParameters,
   decodeFunctionData,
@@ -16,6 +18,7 @@ import {
   type AbiFunction,
   type Address,
   type Hex,
+  type Transport,
 } from 'viem'
 import { sepolia } from 'viem/chains'
 import { cacheLife } from 'next/cache'
@@ -26,10 +29,92 @@ import feedbackJson from '../../../../packages/shared/src/abi/Feedback.json'
 import seedListJson from '../../../../packages/shared/src/abi/SeedList.json'
 import sellerStakeJson from '../../../../packages/shared/src/abi/SellerStake.json'
 
-const client = createPublicClient({ chain: sepolia, transport: http(process.env.SEPOLIA_RPC_URL) })
+// This page makes ~100 reads (no multicall: the account's views are read as the owner address). Infura's free tier
+// allows 500 credits/s and an eth_call costs 80, so ~6 calls/s; it answers a burst with -32005 "Too Many Requests"
+// (viem: "Request exceeds defined limit"). No JSON-RPC batching: Infura bills every call in a batch, and a throttled
+// batch comes back as bare error objects without ids, which viem reads as empty results ("returned no data").
+// Instead every request goes through one pacer: at most MAX_IN_FLIGHT at a time, and a gap between starts that
+// grows on a rate-limit reply (the request is then retried) and shrinks again on success. Measured on Infura's free
+// tier: eth_call every 250 ms is never throttled, every 170 ms sometimes, so the gap settles near 250 ms (~25 s for
+// the page). Public RPCs never throttle it, so they run at full concurrency.
+const MAX_IN_FLIGHT = 8
+const MAX_GAP_MS = 600
+const RATE_LIMIT_RETRIES = 20 // the key may be shared with other servers, so give way rather than fail
+const OTHER_RETRIES = 2 // 5xx, timeouts, network errors
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+let inFlight = 0
+let gapMs = 0 // spacing between request starts
+let nextStart = 0 // earliest start of the next request (ms since epoch)
+let lastBump = 0 // replies to requests already in flight report the same overload: grow the gap once per gap
+const waiting: (() => void)[] = []
+
+async function acquire() {
+  if (inFlight < MAX_IN_FLIGHT) inFlight++
+  else await new Promise<void>((r) => waiting.push(r)) // release() hands its slot over
+  const now = Date.now()
+  const at = Math.max(now, nextStart)
+  nextStart = at + gapMs
+  if (at > now) await sleep(at - now)
+}
+function release() {
+  const next = waiting.shift()
+  if (next) next()
+  else inFlight--
+}
+
+/** -32005 is both Infura's rate limit and its eth_getLogs result cap ("query returned more than 10000 results"). */
+function isRateLimit(e: unknown): boolean {
+  const err = e as BaseError
+  const text = `${err.details ?? ''} ${err.message ?? ''}`
+  if (/more than \d+ results|block range|query timeout/i.test(text)) return false
+  return !!err.walk?.((x) => {
+    const { code, status } = x as { code?: number; status?: number }
+    return status === 429 || code === 429 || code === -32005
+  })
+}
+function isTransient(e: unknown): boolean {
+  const err = e as BaseError
+  return !!err.walk?.((x) => {
+    const { status, name } = x as { status?: number; name?: string }
+    return (status !== undefined && status >= 500) || name === 'TimeoutError' || (x instanceof HttpRequestError && status === undefined)
+  })
+}
+
+const rpc = http(process.env.SEPOLIA_RPC_URL, { retryCount: 0 }) // retries are paced below
+const paced: Transport = (opts) => {
+  const t = rpc(opts)
+  const request = (async (args: Parameters<typeof t.request>[0]) => {
+    for (let limited = 0, other = 0; ; ) {
+      await acquire()
+      try {
+        const result = await t.request(args)
+        gapMs = Math.max(0, gapMs - 2)
+        return result
+      } catch (e) {
+        if (isRateLimit(e) && limited++ < RATE_LIMIT_RETRIES) {
+          const now = Date.now()
+          if (now - lastBump > gapMs) {
+            gapMs = Math.min(MAX_GAP_MS, Math.max(150, Math.round(gapMs * 1.5)))
+            lastBump = now
+          }
+          nextStart = Math.max(nextStart, now + gapMs)
+        } else if (isTransient(e) && other++ < OTHER_RETRIES) await sleep(500)
+        else throw e
+      } finally {
+        release()
+      }
+    }
+  }) as typeof t.request
+  return { ...t, request }
+}
+
+const client = createPublicClient({ chain: sepolia, transport: paced })
 export const EXPLORER = sepolia.blockExplorers.default.url
 const BLOCKSCOUT = process.env.SEPOLIA_BLOCKSCOUT_URL ?? 'https://eth-sepolia.blockscout.com'
-const LOG_CHUNK = 10_000n // public RPCs cap eth_getLogs ranges
+// Infura caps an eth_getLogs answer at 10,000 results (-32005); public RPCs cap the block range. Chunks start at
+// LOG_CHUNK blocks and are halved on any such refusal.
+const LOG_CHUNK = 10_000n
 
 export const ACCOUNT = deployments.GovernanceAccount as Address
 const START_BLOCK = BigInt(deployments.startBlock)
@@ -105,11 +190,22 @@ export type Governance = {
 
 /** Logs from the deployment block on, in chunks. The last chunk ends at 'latest': a load-balanced public RPC can
  *  answer getBlockNumber from a node ahead of the one serving getLogs, which then rejects a numeric toBlock. */
-async function logsSince<T>(read: (from: bigint, to: bigint | 'latest') => Promise<T[]>): Promise<T[]> {
-  const head = await client.getBlockNumber()
+async function logsSince<T>(headP: Promise<bigint>, read: (from: bigint, to: bigint | 'latest') => Promise<T[]>): Promise<T[]> {
+  const head = await headP
+  // A range the provider refuses (too many results, too wide) is split in two; a rate limit is the pacer's job.
+  const get = async (from: bigint, to: bigint | 'latest'): Promise<T[]> => {
+    try {
+      return await read(from, to)
+    } catch (e) {
+      const end = to === 'latest' ? head : to
+      if (isRateLimit(e) || end <= from) throw e
+      const mid = from + (end - from) / 2n
+      return [...(await get(from, mid)), ...(await get(mid + 1n, to))]
+    }
+  }
   const ranges: [bigint, bigint | 'latest'][] = []
   for (let from = START_BLOCK; from <= head; from += LOG_CHUNK) ranges.push([from, from + LOG_CHUNK > head ? 'latest' : from + LOG_CHUNK - 1n])
-  return (await Promise.all(ranges.map(([f, t]) => read(f, t)))).flat()
+  return (await Promise.all(ranges.map(([f, t]) => get(f, t)))).flat()
 }
 
 export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`
@@ -134,6 +230,22 @@ function describeCall(signature: string, params: Hex): string {
 
 export async function readGovernance(): Promise<Governance> {
   const account = ACCOUNT
+  // On a throttled RPC each round trip can take seconds, so everything that doesn't need the account's roles and
+  // schemas starts now, alongside them. (The no-op catches only stop an early failure above from leaving these
+  // rejections unhandled; each is still awaited below.)
+  const headP = client.getBlockNumber()
+  const txLogsP = logsSince(headP, (fromBlock, toBlock) => client.getLogs({ address: account, events: ENGINE_BLOX_EVENTS_ABI, fromBlock, toBlock }))
+  const othersP = Promise.all([
+    readTargets(account),
+    readEvaluators(),
+    Promise.all([
+      client.readContract({ address: TARGETS.SeedList, abi: seedListAbi, functionName: 'seedListHash' }),
+      client.readContract({ address: TARGETS.SeedList, abi: seedListAbi, functionName: 'version' }),
+    ]).then(([hash, version]) => ({ hash: hash as Hex, version: BigInt(version as bigint) })),
+    readChallenges(headP),
+    client.getBlock(),
+  ])
+  for (const p of [headP, txLogsP, othersP]) p.catch(() => {})
   // The account's views are role-gated by msg.sender. eth_call lets any observer read as the (public) owner address.
   const owner = await client.readContract({ address: account, abi: basicAccountAbi, functionName: 'owner' }) as Address
   const read = <T>(functionName: string, args: unknown[] = []) =>
@@ -170,7 +282,7 @@ export async function readGovernance(): Promise<Governance> {
     lower(a) === lower(account) ? 'Governed account (self)' : Object.entries(TARGETS).find(([, t]) => lower(t) === lower(a))?.[0] ?? a
 
   // Ledger + the logs that carry each record's tx hashes.
-  const txLogs = await logsSince((fromBlock, toBlock) => client.getLogs({ address: account, events: ENGINE_BLOX_EVENTS_ABI, fromBlock, toBlock }))
+  const txLogs = await txLogsP
   const maxId = txLogs.reduce((m, l) => (l.args.txId! > m ? l.args.txId! : m), 0n)
   const records = maxId === 0n ? [] : await read<{
     txId: bigint; releaseTime: bigint; status: number
@@ -207,16 +319,9 @@ export async function readGovernance(): Promise<Governance> {
     }
   }).reverse()
 
-  const [targets, evaluators, seedList, challenges, rejected, block] = await Promise.all([
-    readTargets(account),
-    readEvaluators(),
-    Promise.all([
-      client.readContract({ address: TARGETS.SeedList, abi: seedListAbi, functionName: 'seedListHash' }),
-      client.readContract({ address: TARGETS.SeedList, abi: seedListAbi, functionName: 'version' }),
-    ]).then(([hash, version]) => ({ hash: hash as Hex, version: BigInt(version as bigint) })),
-    readChallenges(),
+  const [[targets, evaluators, seedList, challenges, block], rejected] = await Promise.all([
+    othersP,
     readRejected(account, schemas, rolesOf, nameOf),
-    client.getBlock(),
   ])
 
   return {
@@ -247,8 +352,8 @@ async function readEvaluators(): Promise<Address[]> {
 
 const CHALLENGE_STATUS = ['None', 'Open', 'Executed', 'Expired'] // SellerStake.ChallengeStatus
 
-async function readChallenges(): Promise<Challenge[]> {
-  const logs = await logsSince((fromBlock, toBlock) =>
+async function readChallenges(headP: Promise<bigint>): Promise<Challenge[]> {
+  const logs = await logsSince(headP, (fromBlock, toBlock) =>
     client.getLogs({
       address: TARGETS.SellerStake,
       events: sellerStakeAbi.filter((x) => x.type === 'event' && ['LinkSubmitted', 'SlashDisputed', 'SlashExecuted'].includes(x.name)),
