@@ -102,3 +102,15 @@ export const erc8004EventsAbi = [
     ],
   },
 ] as const;
+
+/** C's governed Feedback record (TRD 3.6, 8): outcome 1 = Completed, 2 = Rejected. */
+export const feedbackOverrideAbi = [
+  {
+    type: "event",
+    name: "FeedbackOverridden",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "outcome", type: "uint8", indexed: false },
+    ],
+  },
+] as const;

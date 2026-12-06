@@ -46,11 +46,12 @@ export class Etherscan {
       const wait = this.last + this.minIntervalMs - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       this.last = Date.now();
-      const body = (await (await fetch(`${API}?${qs}`)).json()) as { status?: string; message?: string; result: unknown };
-      if (params.module === "proxy") return body.result as T;
+      const body = (await (await fetch(`${API}?${qs}`)).json()) as { status?: string; message?: string; result: unknown; error?: { message?: string } };
+      // Proxy (JSON-RPC) calls fail as `error`, or as status "0" with the reason in `result` (e.g. rate limits).
+      if (params.module === "proxy" && !body.error && body.status !== "0") return body.result as T;
       if (body.status === "1") return body.result as T;
       if (Array.isArray(body.result) && /no (records|transactions) found/i.test(body.message ?? "")) return [] as T;
-      const msg = String(body.result ?? body.message);
+      const msg = String(body.error?.message ?? body.result ?? body.message);
       if (attempt < 5 && /rate limit|timeout|try again/i.test(msg)) {
         await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
         continue;

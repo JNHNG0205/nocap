@@ -48,11 +48,13 @@ export interface StatementBuyer {
 export interface ReputationEntry {
   jobId: number;
   client: Address;
-  /** From the escrow job, not from the feedback's own value. */
+  /** From the escrow job, not from the feedback's own value, unless governance overrode it. */
   outcome: "completed" | "rejected";
   label: Label;
   weight: number;
   tx: Hex;
+  /** Set when a governance `Feedback.overrideOutcome` replaced the escrow outcome (TRD 3.6, 8): that tx. */
+  overrideTx?: Hex;
 }
 
 export interface Reputation {
@@ -81,6 +83,8 @@ export interface StatementTotals {
 export interface StatementContent {
   seller: Address;
   ensName: string | null;
+  /** ENSIP-28 owned accounts of `ensName` that verified at `period.toBlock`: part of the seller group (TRD 6.2). Absent when none. */
+  declaredAccounts?: Address[];
   chainId: number;
   period: { fromBlock: number; toBlock: number };
   config: Record<string, unknown>;

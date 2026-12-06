@@ -300,6 +300,10 @@ function reputation(
 ): Reputation {
   const ids = new Set(data.agentIds[seller] ?? []);
   const byId = new Map(jobs.map((j) => [j.jobId, j]));
+  // A governance override replaces the job's outcome (TRD 3.6, 8); the latest one per job wins.
+  const overrideOf = new Map(
+    [...data.overrides].sort((x, y) => x.block - y.block || x.index - y.index || byStr(x.tx, y.tx)).map((o) => [o.jobId, o]),
+  );
   const counted = new Set<number>();
   const entries: ReputationEntry[] = [];
   let ignored = 0;
@@ -314,13 +318,15 @@ function reputation(
     }
     counted.add(j.jobId);
     const label = labels.get(j.buyer)!.label;
+    const o = overrideOf.get(j.jobId);
     entries.push({
       jobId: j.jobId,
       client: j.buyer,
-      outcome: j.state === "Completed" ? "completed" : "rejected",
+      outcome: o?.outcome ?? (j.state === "Completed" ? "completed" : "rejected"),
       label,
       weight: config.feedbackWeights[label],
       tx: f.tx,
+      overrideTx: o?.tx,
     });
   }
   entries.sort((x, y) => x.jobId - y.jobId);
@@ -420,6 +426,7 @@ export function audit(input: AuditInput): StatementContent {
   return {
     seller,
     ensName: data.ensNames[seller] ?? null,
+    declaredAccounts: data.declared[seller]?.length ? sorted(data.declared[seller].map(lc)) : undefined,
     chainId: data.chainId,
     period: { fromBlock: data.fromBlock, toBlock: data.toBlock },
     config,
