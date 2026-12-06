@@ -32,6 +32,12 @@
       "txId": "7",
       "hash": "0xbeac108b25de01af84653c7346d5762bed761df403cebdf703938eec92db0a00",
       "explorer": "https://sepolia.etherscan.io/tx/0xbeac108b25de01af84653c7346d5762bed761df403cebdf703938eec92db0a00"
+    },
+    {
+      "action": "freeze-approve",
+      "txId": "4",
+      "hash": "0x844fa68af24bce1b8da54fd2d7370facee65192e6c3359491677b31cf1e9c6de",
+      "explorer": "https://sepolia.etherscan.io/tx/0x844fa68af24bce1b8da54fd2d7370facee65192e6c3359491677b31cf1e9c6de"
     }
   ],
   "account": "0x726aeff7dc7BB547723a1234922E5C25E3CA7F63",
