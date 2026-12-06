@@ -17,7 +17,8 @@ import { sepolia } from "viem/chains";
 import { canonicalJson, type Address, type Statement } from "@nocap/shared";
 import { audit, finalize, hashJson } from "./audit.ts";
 import { auditRecords, auditRecordsTx, declaredAccounts, ensClient, ensReader, verifiedEnsName } from "./ens.ts";
-import { Etherscan } from "./etherscan.ts";
+import { Etherscan, type ChainSource } from "./etherscan.ts";
+import { TachiSource } from "./tachi.ts";
 import { indexChain, type Deployment } from "./indexer.ts";
 import { Store } from "./store.ts";
 import type { AuditConfig, HubList, SeedList } from "./types.ts";
@@ -25,6 +26,8 @@ import type { AuditConfig, HubList, SeedList } from "./types.ts";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const HERE = fileURLToPath(new URL("../", import.meta.url));
 const CONFIRMATIONS = 10;
+const SEPOLIA = 11155111;
+const TACHI = 1413695561;
 
 const readJson = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), "utf8")) as T;
 
@@ -33,7 +36,14 @@ const readJson = <T>(p: string) => JSON.parse(readFileSync(join(ROOT, p), "utf8"
  * official ones), so they come from the same file if listed there, else from A's demo record of them.
  */
 function loadDeployment(chainId: number): Deployment {
-  const d = readJson<Deployment>(`contracts/deployments/${chainId}.json`);
+  // Tachi's file says startHeight / IdentityRegistry / ReputationRegistry.
+  const f = readJson<Deployment & { startHeight?: number; IdentityRegistry?: string; ReputationRegistry?: string }>(`contracts/deployments/${chainId}.json`);
+  const d: Deployment = {
+    ...f,
+    startBlock: f.startBlock ?? f.startHeight!,
+    identityRegistry: f.identityRegistry ?? f.IdentityRegistry,
+    reputationRegistry: f.reputationRegistry ?? f.ReputationRegistry,
+  };
   if (d.identityRegistry && d.reputationRegistry) return d;
   if (!existsSync(join(ROOT, `contracts/deployments/${chainId}-demo.json`))) return d;
   const demo = readJson<{ identityRegistry?: string; reputationRegistry?: string }>(`contracts/deployments/${chainId}-demo.json`);
@@ -51,7 +61,7 @@ function auditorVersion() {
  * (TRD 6.4, 9.3); overrides are read only from a Feedback bound to this escrow (TRD 3.6). Clears
  * `d.Feedback` when it isn't deployed yet at that block. Warnings go to stderr.
  */
-async function checkGoverned(es: Etherscan, d: Deployment, seedList: SeedList, block: number) {
+async function checkGoverned(es: ChainSource, d: Deployment, seedList: SeedList, block: number) {
   const word = (r: string) => (/^0x[0-9a-f]{64}$/i.test(r) ? (r.toLowerCase() as VHex) : null);
   if (d.SeedList) {
     const anchored = word(await es.ethCall(d.SeedList, toFunctionSelector("seedListHash()"), block));
@@ -70,14 +80,21 @@ async function checkGoverned(es: Etherscan, d: Deployment, seedList: SeedList, b
   }
 }
 
-async function build(seller: Address, chainId: number, toBlock: number | null, ensName: string | null) {
+/** Sepolia reads through Etherscan; Tachi Signet through its own routes (no Ethereum JSON-RPC there). */
+function sourceFor(chainId: number, d: Deployment): ChainSource {
+  if (chainId === TACHI) return new TachiSource(d.MockUSDC, d.startBlock);
   const apiKey = process.env.ETHERSCAN_API_KEY;
   if (!apiKey) throw new Error("ETHERSCAN_API_KEY is not set (services/auditor/.env)");
+  return new Etherscan(apiKey, chainId);
+}
+
+async function build(seller: Address, chainId: number, toBlock: number | null, ensName: string | null) {
+  if (ensName && chainId !== SEPOLIA) throw new Error("ENS is on Sepolia only (TRD 2.1); audit Tachi without --ens");
   const deployment = loadDeployment(chainId);
   const config = readJson<AuditConfig>("config/audit-config.json");
   const hubList = readJson<HubList>("config/hub-list.json");
   const seedList = readJson<SeedList>("config/seed-list.json");
-  const es = new Etherscan(apiKey, chainId);
+  const es = sourceFor(chainId, deployment);
   const store = new Store(join(HERE, "auditor.sqlite"), chainId);
 
   const to = toBlock ?? (await es.blockNumber()) - CONFIRMATIONS;
@@ -166,6 +183,10 @@ async function main() {
     const cid = await cidOf(readFileSync(arg));
     console.log(`statement ${s.statementHash}\nsignature ${s.auditorSignature ?? "none (AUDITOR_PRIVATE_KEY not set)"}\ncid ${cid}`);
     console.log("records", auditRecords(s, cid));
+    if (s.chainId !== SEPOLIA) {
+      console.log("no ENS write: ENS is on Sepolia only (TRD 2.1); pin the file to publish it");
+      return;
+    }
 
     // 3. The ENS audit records, sent by the auditor (simulated without a key).
     const client = ensClient();

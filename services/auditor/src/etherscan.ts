@@ -31,7 +31,17 @@ export interface Topics {
   topic2?: string;
 }
 
-export class Etherscan {
+/** What the indexer and CLI read from a chain. Etherscan on Sepolia; `TachiSource` on Tachi Signet. */
+export interface ChainSource {
+  blockNumber(): Promise<number>;
+  blockTime(block: number): Promise<number>;
+  ethCall(to: string, data: string, block: number): Promise<string>;
+  logs(address: string, fromBlock: number, toBlock: number, topics?: Topics): Promise<RawLog[]>;
+  txs(kind: "txlist" | "txlistinternal", address: string, toBlock: number): Promise<{ txs: RawTx[]; truncated: boolean }>;
+  firstTokenTx(address: string, toBlock: number): Promise<RawTx | undefined>;
+}
+
+export class Etherscan implements ChainSource {
   private last = 0;
   constructor(
     private apiKey: string,
