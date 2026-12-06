@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 240" role="img" aria-labelledby="t">
+  <title id="t">NoCap AI</title>
+  <defs><linearGradient id="hot" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#FF3D2E"/><stop offset="1" stop-color="#FFB21A"/></linearGradient></defs>
+  <g transform="translate(-10 -8) scale(0.48)">
+    <!-- a coin with a slice cut off its side and sliding away -->
+    <g transform="translate(-18 4) rotate(45 256 256)">
+      <path fill-rule="evenodd" d="M110.3 190A160 160 0 1 0 401.7 190ZM256 202A54 54 0 1 1 256 310A54 54 0 1 1 256 202Z" fill="#FFFFFF"/>
+      <path d="M110.3 190A160 160 0 0 1 401.7 190Z" transform="translate(52 -24)" fill="url(#hot)"/>
+    </g>
+  </g>
+  <!-- "nocap ai" drawn as strokes, so no font is needed -->
+  <g transform="translate(246 28)" fill="none" stroke="#FFFFFF" stroke-width="26">
+    <path d="M13 47V153M13 100A40 40 0 0 1 93 100V153"/>
+    <circle cx="169" cy="100" r="40"/>
+    <path d="M310 71A40 40 0 1 0 310 129"/>
+    <circle cx="376" cy="100" r="40"/><path d="M416 47V153"/>
+    <path d="M458 47V196"/><circle cx="498" cy="100" r="40"/>
+    <g opacity="0.5"><circle cx="634" cy="100" r="40"/><path d="M674 47V153M716 47V153M716 8V32"/></g>
+  </g>
+</svg>
