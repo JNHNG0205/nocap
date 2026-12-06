@@ -83,6 +83,8 @@ export interface StatementTotals {
 export interface StatementContent {
   seller: Address;
   ensName: string | null;
+  /** ENSIP-28 owned accounts of `ensName` that verified at `period.toBlock`: part of the seller group (TRD 6.2). Absent when none. */
+  declaredAccounts?: Address[];
   chainId: number;
   period: { fromBlock: number; toBlock: number };
   config: Record<string, unknown>;

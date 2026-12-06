@@ -426,6 +426,7 @@ export function audit(input: AuditInput): StatementContent {
   return {
     seller,
     ensName: data.ensNames[seller] ?? null,
+    declaredAccounts: data.declared[seller]?.length ? sorted(data.declared[seller].map(lc)) : undefined,
     chainId: data.chainId,
     period: { fromBlock: data.fromBlock, toBlock: data.toBlock },
     config,

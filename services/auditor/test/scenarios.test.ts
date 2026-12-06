@@ -239,3 +239,21 @@ test("TRD 8: feedback weighted by buyer label; feedback without a paid job is ig
   data.overrides.reverse(); // input order never matters
   assert.equal(canonicalJson(run(data)), canonicalJson(s));
 });
+
+test("TRD 6.2: an ENSIP-28 declared account is in the seller group; buyers it funds are self-paid", () => {
+  const c = new Chain();
+  const side = addr(0x8001); // WeatherBot's declared second wallet
+  const buyer = addr(0x8002);
+  c.pay(ZERO, side, 20n);
+  c.pay(side, buyer, 5n);
+  c.job(buyer, W);
+  const data = c.data();
+
+  assert.equal(run(data).buyers[0].label, "unknown");
+  assert.equal(run(data).declaredAccounts, undefined);
+  data.declared = { [W]: [side] };
+  const s = run(data);
+  assert.deepEqual(s.declaredAccounts, [side]);
+  assert.deepEqual([s.buyers[0].label, s.buyers[0].linkType], ["linked", "self-paid"]);
+  assert.deepEqual(s.buyers[0].evidence.map((e) => [e.from, e.to]), [[side, buyer]]);
+});

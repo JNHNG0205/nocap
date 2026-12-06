@@ -208,14 +208,16 @@ export async function indexChain(
   toBlock: number,
   hubs: Set<Address>,
   maxHops: number,
+  /** ENSIP-28 accounts the seller declared (TRD 6.2): indexed like job parties, returned in `declared`. */
+  declared: { seller: Address; accounts: Address[] } | null = null,
 ): Promise<ChainData> {
   await syncLogs(es, store, d, toBlock);
   const jobs = jobsFromLogs(store.logs(d.Escrow, toBlock));
   const tokens = store.transfers(toBlock, "token");
 
   const parties = [...new Set(jobs.flatMap((j) => [j.buyer, j.seller]))].sort(byStr);
-  const accounts = new Set<Address>(parties.filter((p) => !hubs.has(p)));
-  let frontier = [...accounts];
+  const accounts = new Set<Address>([...parties, ...(declared?.accounts ?? [])].filter((p) => !hubs.has(p)));
+  let frontier = [...accounts].sort(byStr);
   for (let h = 0; h <= maxHops && frontier.length > 0; h++) {
     for (const a of frontier) await syncAccount(es, store, a, toBlock);
     if (h === maxHops) break;
@@ -242,7 +244,7 @@ export async function indexChain(
     jobs,
     transfers: [...tokens, ...native],
     accounts: store.accountMeta(sortedAccounts, toBlock),
-    declared: {}, // ENSIP-28 owned accounts: from E's ENS records once they exist (TRD 7.3)
+    declared: declared ? { [declared.seller]: declared.accounts } : {},
     ensNames: {}, // from E's ENS subnames once they exist
     ...erc8004,
     overrides,

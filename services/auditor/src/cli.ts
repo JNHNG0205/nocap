@@ -16,7 +16,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { canonicalJson, type Address, type Statement } from "@nocap/shared";
 import { audit, finalize, hashJson } from "./audit.ts";
-import { auditRecords, auditRecordsTx, ensClient, verifiedEnsName } from "./ens.ts";
+import { auditRecords, auditRecordsTx, declaredAccounts, ensClient, ensReader, verifiedEnsName } from "./ens.ts";
 import { Etherscan } from "./etherscan.ts";
 import { indexChain, type Deployment } from "./indexer.ts";
 import { Store } from "./store.ts";
@@ -83,8 +83,17 @@ async function build(seller: Address, chainId: number, toBlock: number | null, e
   const to = toBlock ?? (await es.blockNumber()) - CONFIRMATIONS;
   await checkGoverned(es, deployment, seedList, to);
   const hubs = new Set(hubList.hubs.map((h) => h.address.toLowerCase() as Address));
-  const data = await indexChain(es, store, deployment, to, hubs, config.maxHops);
-  if (ensName) data.ensNames[seller] = await verifiedEnsName(ensClient(), ensName, seller, to);
+  // ENS is read at the audited block, so the name and its ENSIP-28 accounts are the same on every rerun.
+  let declared = null;
+  let name: string | null = null;
+  if (ensName) {
+    const client = ensClient();
+    name = await verifiedEnsName(client, ensName, seller, to);
+    const accounts = await declaredAccounts(await ensReader(client, name, to), name, client.chain!.id, chainId, await es.blockTime(to));
+    declared = { seller, accounts: accounts.filter((a) => a !== seller) };
+  }
+  const data = await indexChain(es, store, deployment, to, hubs, config.maxHops, declared);
+  if (name) data.ensNames[seller] = name;
   const decimals = Number(await es.ethCall(deployment.MockUSDC, "0x313ce567", to)); // decimals()
   if (!Number.isInteger(decimals)) throw new Error(`MockUSDC decimals() at block ${to} is not a number`);
   const content = audit({ seller, data, hubList, seedList, config, auditorVersion: auditorVersion(), decimals });
