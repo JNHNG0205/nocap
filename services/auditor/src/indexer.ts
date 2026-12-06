@@ -3,10 +3,10 @@
  * Everything is bounded by `toBlock`, so the loaded data for a given toBlock never changes.
  */
 import { decodeEventLog, encodeEventTopics, pad, toHex, type Hex as VHex } from "viem";
-import { erc20TransferAbi, erc8004EventsAbi, escrowEventsAbi, type Address, type Hex } from "@nocap/shared";
+import { erc20TransferAbi, erc8004EventsAbi, escrowEventsAbi, feedbackOverrideAbi, type Address, type Hex } from "@nocap/shared";
 import type { Etherscan, RawLog, RawTx } from "./etherscan.ts";
 import type { Store } from "./store.ts";
-import type { ChainData, Feedback, Job, Transfer } from "./types.ts";
+import type { ChainData, Feedback, Job, Override, Transfer } from "./types.ts";
 
 export interface Deployment {
   chainId: number;
@@ -16,6 +16,10 @@ export interface Deployment {
   /** ERC-8004 registries. Without them the audit has no identities or feedback. */
   identityRegistry?: string;
   reputationRegistry?: string;
+  /** C's governed Feedback record (TRD 3.6), bound to `Escrow`. Without it no overrides are read. */
+  Feedback?: string;
+  /** C's governed SeedList anchor (TRD 6.4). */
+  SeedList?: string;
 }
 
 const lc = (a: string) => a.toLowerCase() as Address;
@@ -23,6 +27,7 @@ const byStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const transferTopic = encodeEventTopics({ abi: erc20TransferAbi, eventName: "Transfer" })[0];
 const registeredTopic = encodeEventTopics({ abi: erc8004EventsAbi, eventName: "Registered" })[0];
 const feedbackTopic = encodeEventTopics({ abi: erc8004EventsAbi, eventName: "NewFeedback" })[0];
+const overrideTopic = encodeEventTopics({ abi: feedbackOverrideAbi, eventName: "FeedbackOverridden" })[0];
 const decode8004 = (l: RawLog) =>
   decodeEventLog({ abi: erc8004EventsAbi, data: l.data as VHex, topics: l.topics as [VHex, ...VHex[]] });
 
@@ -180,6 +185,22 @@ async function syncAccount(es: Etherscan, store: Store, a: Address, toBlock: num
  * Indexes up to `toBlock` and returns the audit's chain data: all jobs, all token transfers, and native
  * transfers of every account within maxHops of a job party (TRD 6.1), never expanding past a hub.
  */
+/** Governance outcome overrides (TRD 3.6, 8), every one up to toBlock. */
+async function syncOverrides(es: Etherscan, store: Store, d: Deployment, toBlock: number): Promise<Override[]> {
+  if (!d.Feedback) return [];
+  await syncQuery(es, store, "overrides", d.Feedback, toBlock, { topic0: overrideTopic });
+  return store.logs(d.Feedback, toBlock, overrideTopic).map((l) => {
+    const ev = decodeEventLog({ abi: feedbackOverrideAbi, data: l.data as VHex, topics: l.topics as [VHex, ...VHex[]] });
+    return {
+      jobId: Number(ev.args.jobId),
+      outcome: ev.args.outcome === 1 ? "completed" : "rejected",
+      tx: l.transactionHash as Hex,
+      block: Number(l.blockNumber),
+      index: Number(l.logIndex),
+    };
+  });
+}
+
 export async function indexChain(
   es: Etherscan,
   store: Store,
@@ -210,6 +231,7 @@ export async function indexChain(
   }
 
   const erc8004 = await syncErc8004(es, store, d, parties, toBlock);
+  const overrides = await syncOverrides(es, store, d, toBlock);
   const native = store.transfers(toBlock, "native").filter((t) => accounts.has(t.from) || accounts.has(t.to));
   const sortedAccounts = [...accounts].sort(byStr);
   return {
@@ -223,5 +245,6 @@ export async function indexChain(
     declared: {}, // ENSIP-28 owned accounts: from E's ENS records once they exist (TRD 7.3)
     ensNames: {}, // from E's ENS subnames once they exist
     ...erc8004,
+    overrides,
   };
 }

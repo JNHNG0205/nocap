@@ -69,6 +69,16 @@ export interface ChainData {
   agentIds: Record<Address, string[]>;
   /** ERC-8004 feedback on those identities. */
   feedback: Feedback[];
+  /** Governance outcome overrides from C's Feedback contract (TRD 3.6, 8). Never change funds or revenue. */
+  overrides: Override[];
+}
+
+export interface Override {
+  jobId: number;
+  outcome: "completed" | "rejected";
+  tx: Hex;
+  block: number;
+  index: number;
 }
 
 export interface HubList {

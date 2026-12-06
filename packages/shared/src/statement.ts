@@ -48,11 +48,13 @@ export interface StatementBuyer {
 export interface ReputationEntry {
   jobId: number;
   client: Address;
-  /** From the escrow job, not from the feedback's own value. */
+  /** From the escrow job, not from the feedback's own value, unless governance overrode it. */
   outcome: "completed" | "rejected";
   label: Label;
   weight: number;
   tx: Hex;
+  /** Set when a governance `Feedback.overrideOutcome` replaced the escrow outcome (TRD 3.6, 8): that tx. */
+  overrideTx?: Hex;
 }
 
 export interface Reputation {

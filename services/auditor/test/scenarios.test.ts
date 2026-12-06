@@ -76,6 +76,7 @@ class Chain {
       ensNames: { [W]: "weatherbot.nocap.eth" },
       agentIds: {},
       feedback: [],
+      overrides: [],
     };
   }
 }
@@ -224,4 +225,17 @@ test("TRD 8: feedback weighted by buyer label; feedback without a paid job is ig
   assert.equal(r.ignored, 3);
   assert.equal(r.rawScore, 75); // 3 of 4 completed
   assert.equal(r.weightedScore, 66.67); // linked weight 0: 2 of 3
+
+  // TRD 3.6, 8: a governance override replaces the outcome (latest wins) and records its tx; revenue is untouched.
+  const rejected = jobOf(b1, "Rejected").jobId;
+  const ov = (outcome: "completed" | "rejected", block: number) =>
+    ({ jobId: rejected, outcome, tx: `0x${block.toString(16).padStart(64, "0")}` as Hex, block, index: 0 });
+  data.overrides = [ov("rejected", 20_000), ov("completed", 20_001)];
+  const s = run(data);
+  const e = s.reputation.entries.find((x) => x.jobId === rejected)!;
+  assert.deepEqual([e.outcome, e.overrideTx], ["completed", ov("completed", 20_001).tx]);
+  assert.equal(s.reputation.rawScore, 100);
+  assert.equal(s.totals.refunded, 2);
+  data.overrides.reverse(); // input order never matters
+  assert.equal(canonicalJson(run(data)), canonicalJson(s));
 });
