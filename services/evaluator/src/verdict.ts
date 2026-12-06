@@ -11,7 +11,8 @@ import { readJobState } from './watcher.js'
  * 2. Upload reason.json; the returned CID must equal reasonCid(sha256(bytes)), else throw (nothing sent).
  * 3. complete/reject(jobId, reasonHash). If the tx fails and a re-read shows the job settled meanwhile
  *    (the other key won the race), that is also null, not an error.
- * 4. markDecided: verdict_tx + purge plaintext.
+ * 4. markDecided: verdict_tx + Completed/Rejected state + purge plaintext.
+ * A jobs() read below UnderEvaluation is a lagging RPC node: readJobState throws, nothing is stored or purged.
  */
 export async function sendVerdict(
   chain: ChainClient,
@@ -49,6 +50,7 @@ export async function sendVerdict(
     if (await settled()) return null
     throw e
   }
-  store.markDecided(key, txHash)
+  // The tx succeeded, so the job is now in the verdict's final state; the server then refuses late reveals (409).
+  store.markDecided(key, txHash, decision.outcome === 'complete' ? JobState.Completed : JobState.Rejected)
   return txHash
 }

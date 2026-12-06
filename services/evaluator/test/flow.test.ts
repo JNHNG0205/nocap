@@ -335,6 +335,36 @@ describe('flow (fake chain + IPFS)', () => {
     expect(chain.sends).toHaveLength(0)
   })
 
+  test('sendVerdict: jobs() from a node behind EvaluationRequested → nothing stored or purged; next tick sends', async () => {
+    const j = mkJob()
+    request(j)
+    await tick(deps, ctx)
+    store.putReveal(j.job, j.reveal)
+    chain.setState(1n, JobState.Submitted) // the node answering eth_call is behind the requestEvaluation block
+    await tick(deps, ctx)
+    expect(chain.sends).toHaveLength(0)
+    expect(store.getJob(j.job)?.state).toBe(JobState.UnderEvaluation)
+    expect(store.getReveal(j.job)).not.toBeNull()
+    chain.setState(1n, JobState.UnderEvaluation)
+    await tick(deps, ctx)
+    expect(chain.sends).toHaveLength(1)
+  })
+
+  test('own verdict → the stored state follows the chain (Completed / Rejected)', async () => {
+    const a = mkJob({ jobId: 1n })
+    const b = mkJob({ jobId: 2n })
+    request(a)
+    request(b)
+    await tick(deps, ctx)
+    store.putReveal(a.job, a.reveal)
+    await tick(deps, ctx)
+    const d = rejectDecision('NO_VALID_REVEAL', { job: b.job, evaluator: MAIN_ADDR, codeRef: CODE_REF, availability: 'ok' })
+    expect(await sendVerdict(chain, ESCROW, MAIN, d, ipfs, store)).not.toBeNull()
+    expect(chain.sends.map((s) => [s.fn, s.jobId, s.ok])).toEqual([['complete', 1n, true], ['reject', 2n, true]])
+    expect(store.getJob(a.job)?.state).toBe(JobState.Completed)
+    expect(store.getJob(b.job)?.state).toBe(JobState.Rejected)
+  })
+
   test('concurrent ticks on one chain → one send', async () => {
     const j = mkJob()
     request(j)

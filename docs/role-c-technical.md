@@ -390,6 +390,8 @@ Keys live in `.env` (gitignored). Only `.env.example` with empty values is commi
 | `src/verdict.ts` | `sendVerdict(chain, escrow, signer, decision, ipfs, store): Promise<Hex \| null>` (`null` = the job was already settled, nothing sent) |
 | `src/main.ts` | wiring: a 10 s tick loop per chain plus the HTTP server |
 
+Watcher: `pollChain` scans `EvaluationRequested` only up to `head − CONFIRMATIONS` (3 blocks: ~36 s on Sepolia, ~15 s on Tachi) and saves the cursor only after a range's `getLogs` succeeded. The public Sepolia RPC load-balances over nodes 1–3 blocks apart, and Tachi's `/tachi_evmLogs` returns `[]` for heights past its head, so a scan up to the reported head could pass an event the answering node didn't have yet (Sepolia job 4, 2026-12-06). For the same reason, a `jobs()` read below UnderEvaluation for a job whose `EvaluationRequested` we have seen means a lagging node: it throws, nothing is stored or purged, and the next tick retries.
+
 Shared types:
 ```ts
 type JobKey   = { chainId: bigint; escrow: Hex; jobId: bigint }
@@ -494,7 +496,7 @@ CREATE TABLE IF NOT EXISTS reveals (
 1. Re-read `jobs(jobId)`. If the state isn't UnderEvaluation, mark the job `done` and send nothing.
 2. Encode the reason, then `ipfs.putRaw(bytes)`. Assert the returned CID equals `reasonCid(sha256(bytes))`.
 3. `chain.send(escrow, encode(complete|reject, jobId, reasonHash), signer)`.
-4. Store `verdict_tx` and purge the plaintext.
+4. Store `verdict_tx` and the job's new state (Completed or Rejected, so the server refuses late reveals with 409), and purge the plaintext.
 
 ### §8.8a IPFS (`packages/shared/src/ipfs.ts`)
 ```ts

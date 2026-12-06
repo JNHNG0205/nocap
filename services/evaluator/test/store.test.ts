@@ -53,14 +53,15 @@ describe('store (§8.7)', () => {
     expect(s.putReveal(job, { ...reveal, request: 'other' })).toBe(false) // first valid reveal wins
     expect(s.getReveal(job)).toEqual(reveal)
   })
-  test('markDecided purges deliverable, eph_priv and request', () => {
+  test('markDecided records the tx and final state; purges deliverable, eph_priv and request', () => {
     const path = tmpDb()
     const s = openStore(path)
     const { job, reveal } = makeJob()
     s.upsertJob(job)
     s.putReveal(job, reveal)
-    s.markDecided(job, TX)
+    s.markDecided(job, TX, 4)
     expect(s.getJob(job)?.verdictTx).toBe(TX)
+    expect(s.getJob(job)?.state).toBe(4)
     expect(s.getReveal(job)).toBeNull()
     const raw = new DatabaseSync(path)
     const row = raw.prepare('SELECT deliverable, eph_priv, request FROM reveals').get()
@@ -89,7 +90,7 @@ describe('store (§8.7)', () => {
     const c = { ...a, jobId: 9n, state: 4 }
     const d = { ...a, jobId: 10n, chainId: 1n }
     for (const j of [a, b, c, d]) s.upsertJob(j)
-    s.markDecided(b, TX)
+    s.markDecided(b, TX, 4)
     expect(s.openJobs(11155111n).map((j) => j.jobId)).toEqual([7n])
   })
   test('cursors persist across reopen', () => {

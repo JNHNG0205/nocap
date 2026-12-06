@@ -14,8 +14,8 @@ export interface Store {
   putReveal(k: JobKey, r: Reveal, receivedAt?: number): boolean
   /** null when none is stored or it was purged after the verdict. */
   getReveal(k: JobKey): Reveal | null
-  /** Records the verdict tx and purges plaintext (deliverable, eph_priv, request). */
-  markDecided(k: JobKey, tx: Hex): void
+  /** Records the verdict tx and the state it left the job in (Completed/Rejected), and purges plaintext (deliverable, eph_priv, request). */
+  markDecided(k: JobKey, tx: Hex, state: number): void
   /** Purges plaintext (deliverable, eph_priv, request) without a verdict tx: the job ended without our verdict. */
   purgeReveal(k: JobKey): void
   /** UnderEvaluation jobs on that chain with no verdict tx yet, ordered by escrow, jobId. */
@@ -82,7 +82,7 @@ export function openStore(path: string): Store {
   const putReveal = q(`INSERT OR IGNORE INTO reveals (chain_id, escrow, job_id, request, agent_context, deliverable, eph_priv, nonce,
       received_at) VALUES (?,?,?,?,?,?,?,?,?)`)
   const getReveal = q('SELECT request, agent_context, deliverable, eph_priv, nonce FROM reveals WHERE chain_id=? AND escrow=? AND job_id=?')
-  const setVerdict = q('UPDATE jobs SET verdict_tx=? WHERE chain_id=? AND escrow=? AND job_id=?')
+  const setVerdict = q('UPDATE jobs SET verdict_tx=?, state=? WHERE chain_id=? AND escrow=? AND job_id=?')
   const purge = q('UPDATE reveals SET deliverable=NULL, eph_priv=NULL, request=NULL WHERE chain_id=? AND escrow=? AND job_id=?')
   const open = q(`SELECT * FROM jobs WHERE chain_id=? AND state=? AND verdict_tx IS NULL ORDER BY escrow, CAST(job_id AS INTEGER)`)
   const getCur = q('SELECT last_block FROM cursors WHERE chain_id=?')
@@ -118,10 +118,10 @@ export function openStore(path: string): Store {
         nonce: r.nonce as Hex,
       }
     },
-    markDecided(k, tx) {
+    markDecided(k, tx, state) {
       db.exec('BEGIN')
       try {
-        setVerdict.run(tx, ...key(k))
+        setVerdict.run(tx, state, ...key(k))
         purge.run(...key(k))
         db.exec('COMMIT')
       } catch (e) {
