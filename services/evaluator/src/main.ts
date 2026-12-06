@@ -8,7 +8,7 @@ import { createRateLimiter } from './ratelimit.js'
 import { checkAvailability } from './availability.js'
 import { nextAction } from './core/schedule.js'
 import { evaluate, rejectDecision } from './core/evaluate.js'
-import { createClaudeJudge } from './llm/judge.js'
+import { createClaudeJudge, createOpenRouterJudge } from './llm/judge.js'
 import { LlmUnavailableError } from './errors.js'
 import { checkKeysApproved, pollChain, readJobState } from './watcher.js'
 import { sendVerdict } from './verdict.js'
@@ -140,16 +140,19 @@ async function runTick(deps: TickDeps, chain: ChainCtx): Promise<void> {
 export async function main(env: Record<string, string | undefined> = process.env): Promise<void> {
   const cfg = loadConfig(env)
   if (!cfg.chains.length) throw new Error('no chain enabled: set SEPOLIA_ESCROW and/or TACHI_ESCROW')
-  if (!cfg.anthropicApiKey) throw new Error('ANTHROPIC_API_KEY is required')
-  if (!cfg.ipfsApiUrl || !cfg.ipfsGatewayUrl) throw new Error('IPFS_API_URL and IPFS_GATEWAY_URL are required')
+  if (!cfg.openRouterApiKey && !cfg.anthropicApiKey) throw new Error('OPENROUTER_API_KEY or ANTHROPIC_API_KEY is required')
+  if (!(cfg.pinataJwt || cfg.ipfsApiUrl) || !cfg.ipfsGatewayUrl)
+    throw new Error('PINATA_JWT_SECRET + PINATA_GATEWAY_URL, or IPFS_API_URL + IPFS_GATEWAY_URL, are required')
 
   const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`)
   let stopping = false
   const store = openStore(cfg.dbPath)
   const deps: TickDeps = {
     store,
-    ipfs: createIpfsClient({ apiUrl: cfg.ipfsApiUrl, gatewayUrl: cfg.ipfsGatewayUrl }),
-    judge: createClaudeJudge({ apiKey: cfg.anthropicApiKey, model: cfg.model }),
+    ipfs: createIpfsClient({ apiUrl: cfg.ipfsApiUrl, pinataJwt: cfg.pinataJwt, gatewayUrl: cfg.ipfsGatewayUrl }),
+    judge: cfg.openRouterApiKey
+      ? createOpenRouterJudge({ apiKey: cfg.openRouterApiKey, model: cfg.model })
+      : createClaudeJudge({ apiKey: cfg.anthropicApiKey!, model: cfg.model }),
     keys: { main: { privateKey: cfg.mainKey }, backup: { privateKey: cfg.backupKey } },
     codeRef: cfg.codeRef,
     now: () => BigInt(Math.floor(Date.now() / 1000)),

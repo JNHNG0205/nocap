@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createIpfsClient, IpfsError } from '../src/ipfs.js'
+import { describe, it, test, expect, vi, afterEach } from 'vitest'
+import { createIpfsClient, IpfsError, rawCid } from '../src/ipfs.js'
 import { reasonCid, reasonHash } from '../src/reason.js'
 
 const opts = { apiUrl: 'http://api:5001/', gatewayUrl: 'http://gw:8080/' }
@@ -55,5 +55,28 @@ describe('ipfs client', () => {
     const c = createIpfsClient({ ...opts, fetch: f as unknown as typeof fetch })
     await expect(c.get(CID1)).rejects.toBeInstanceOf(IpfsError)
     await expect(c.putRaw(new Uint8Array([1]))).rejects.toBeInstanceOf(IpfsError)
+  })
+})
+
+describe('pinata putRaw', () => {
+  const bytes = new Uint8Array([1, 2, 3])
+  const pinata = (cid: (want: string) => string) => async (url: string, init?: RequestInit) => {
+    expect(url).toBe('https://uploads.pinata.cloud/v3/files')
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer jwt')
+    return new Response(JSON.stringify({ data: { cid: cid(await rawCid(bytes)) } }), { status: 200 })
+  }
+  test('returns the raw CID when Pinata agrees', async () => {
+    const c = createIpfsClient({ pinataJwt: 'jwt', gatewayUrl: 'gw.example', fetch: pinata((w) => w) as never })
+    expect(await c.putRaw(bytes)).toBe(await rawCid(bytes))
+  })
+  test('refuses a CID that is not the raw CID', async () => {
+    const c = createIpfsClient({ pinataJwt: 'jwt', gatewayUrl: 'gw.example', fetch: pinata(() => 'bafybeihgxdzljxb26q6nf3r3eifqeedsvt2eubqtskghpme66cgjyw4fra') as never })
+    await expect(c.putRaw(bytes)).rejects.toThrow(/expected raw CID/)
+  })
+  test('bare gateway host gets https', async () => {
+    let seen = ''
+    const c = createIpfsClient({ pinataJwt: 'jwt', gatewayUrl: 'gw.example', fetch: (async (u: string) => { seen = u; return new Response(new Uint8Array([9])) }) as never })
+    await c.get(await rawCid(bytes))
+    expect(seen.startsWith('https://gw.example/ipfs/')).toBe(true)
   })
 })

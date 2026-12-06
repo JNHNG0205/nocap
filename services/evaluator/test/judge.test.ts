@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { createClaudeJudge } from '../src/llm/judge.js'
+import { createClaudeJudge, createOpenRouterJudge } from '../src/llm/judge.js'
 import { PROMPT_TEMPLATE, PROMPT_VERSION, SYSTEM_PROMPT } from '../src/llm/prompt.js'
 import { LlmUnavailableError } from '../src/errors.js'
 import { createHash } from 'node:crypto'
@@ -93,5 +93,27 @@ describe('claude judge (§8.5)', () => {
   })
   test('PROMPT_VERSION = sha256(PROMPT_TEMPLATE)', () => {
     expect(PROMPT_VERSION).toBe(`0x${createHash('sha256').update(PROMPT_TEMPLATE).digest('hex')}`)
+  })
+})
+
+describe('openrouter judge', () => {
+  const reply = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status })
+  const ok = (content: string) => reply(200, { choices: [{ message: { content } }] })
+
+  test('valid reply becomes a verdict', async () => {
+    const j = createOpenRouterJudge({ apiKey: 'k', model: 'm', fetch: ok('{"verdict":"pass","reason":"fits"}') as never })
+    expect(await j('req', 'del')).toMatchObject({ verdict: 'pass', reason: 'fits', model: 'm' })
+  })
+  test('HTTP error is an outage, never a verdict', async () => {
+    const j = createOpenRouterJudge({ apiKey: 'k', model: 'm', fetch: reply(401, { error: { message: 'bad key' } }) as never })
+    await expect(j('req', 'del')).rejects.toThrow(/judge unavailable/)
+  })
+  test('error object with HTTP 200 is an outage', async () => {
+    const j = createOpenRouterJudge({ apiKey: 'k', model: 'm', fetch: reply(200, { error: { message: 'no provider' } }) as never })
+    await expect(j('req', 'del')).rejects.toThrow(/judge unavailable/)
+  })
+  test('three malformed replies become unsure', async () => {
+    const j = createOpenRouterJudge({ apiKey: 'k', model: 'm', fetch: ok('{"verdict":"yes"}') as never })
+    expect(await j('req', 'del')).toMatchObject({ verdict: 'unsure', reason: 'malformed model output' })
   })
 })

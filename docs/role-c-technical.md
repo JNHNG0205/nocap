@@ -438,7 +438,7 @@ Margins: `MARGIN_SEC_SEPOLIA=60`, `MARGIN_SEC_TACHI=180`. The tick is 10 s.
 3. If the judge throws `LlmUnavailableError`, `evaluate` lets it propagate. The tick loop catches it and tries again next tick. **An outage never becomes a verdict.**
 
 ### §8.5 Judge (`llm/`)
-- Model: `claude-haiku-5-5`, overridable with `EVALUATOR_MODEL`.
+- Provider: OpenRouter when `OPENROUTER_API_KEY` is set (default model `mistralai/mistral-small-3.2-24b-instruct`, JSON-schema output, temperature 0, routed only to providers that enforce the schema), else Anthropic (`claude-haiku-5-5`). Either is overridable with `EVALUATOR_MODEL`. Same rules for both: an API error is an outage, never a verdict; three malformed replies become `unsure`.
 - Before coding, check with the `claude-api` skill which sampling parameters the model accepts, and whether structured output or JSON mode is available. Don't assume `temperature: 0`.
 - Prompt (`PROMPT_TEMPLATE`):
   - Says it judges **relevance, not quality**.
@@ -513,8 +513,8 @@ function createIpfsClient(opts: { apiUrl: string; gatewayUrl: string; fetch?: ty
 | `TACHI_RPC_URL` | `https://rpc-signet.tachibtc.com` | |
 | `TACHI_ESCROW`, `TACHI_START_HEIGHT` | — | Chain enabled when set |
 | `EVALUATOR_MAIN_KEY`, `EVALUATOR_BACKUP_KEY` | — | Required, different |
-| `ANTHROPIC_API_KEY`, `EVALUATOR_MODEL` | —, `claude-haiku-5-5` | |
-| `IPFS_API_URL`, `IPFS_GATEWAY_URL` | — | |
+| `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`, `EVALUATOR_MODEL` | —, provider default | OpenRouter wins when both are set |
+| `PINATA_JWT_SECRET` + `PINATA_GATEWAY_URL`, or `IPFS_API_URL` + `IPFS_GATEWAY_URL` | — | Pinata uploads are refused unless Pinata's CID equals the locally computed raw CID |
 | `EVALUATOR_PORT`, `EVALUATOR_DB` | `8787`, `./evaluator.sqlite` | |
 | `MARGIN_SEC_SEPOLIA`, `MARGIN_SEC_TACHI` | `60`, `180` | |
 | `GIT_COMMIT` | `git rev-parse HEAD` at start | Goes into `reason.code` |

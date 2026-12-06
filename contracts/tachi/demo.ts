@@ -10,9 +10,9 @@
  * are the registry's fixed list, so this script never signs a verdict. It funds their gas, posts each reveal to
  * EVALUATOR_URL/reveal and waits for the service's on-chain complete/reject (TRD 4.2, 5).
  * Re-runnable: agents already registered are reused; each run hires two new jobs.
- * Ciphertexts are pinned to IPFS (IPFS_API_URL) so the evaluator can check availability, and kept in demo-out/.
+ * Ciphertexts are pinned to IPFS via Pinata so the evaluator can check availability, and kept in demo-out/.
  * Env: TACHI_SERVICE_EVALUATORS (the service keys' x-only public keys, comma-separated), EVALUATOR_URL,
- * IPFS_API_URL, IPFS_GATEWAY_URL.
+ * PINATA_JWT_SECRET, PINATA_GATEWAY_URL.
  *
  * Writes every transaction with explorer links to deployments/1413695561-demo.json.
  */
@@ -67,7 +67,7 @@ const evaluators = need("TACHI_SERVICE_EVALUATORS").split(",").map((x, i) => ({
   name: `evaluator-service-${i + 1}`, xOnlyHex: x.trim(), address: getAddress(evmAddressFromPubKey(x.trim())) as Address,
 }));
 const EVALUATOR_URL = need("EVALUATOR_URL").replace(/\/$/, "");
-const ipfs = createIpfsClient({ apiUrl: need("IPFS_API_URL"), gatewayUrl: need("IPFS_GATEWAY_URL") });
+const ipfs = createIpfsClient({ pinataJwt: need("PINATA_JWT_SECRET"), gatewayUrl: need("PINATA_GATEWAY_URL") });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const buyer = actor("buyer", tachiKey(m, 3));
 const weatherBot = actor("WeatherBot", tachiKey(m, 4));
